@@ -10,6 +10,7 @@ import { estate, catalogFor, loadCatalog, isAxis, CATALOG_QUERIES } from './esta
 import { logActivity } from '../../lib/activity.js';
 import { one as oneRow } from '../../db.js';
 import { lookRoutes } from './look.js';
+import monitorRoutes from '../../monitor/routes.js';
 
 const ROLES = ['analyst', 'dba'];
 async function guard(req) {
@@ -173,8 +174,17 @@ export function extendStrata(m) {
     dbChecks: { title: ['Data', 'checks'], sub: 'Problems in the data itself: duplicate IDs, records outside their workflow, failed imports, unsent email and failed jobs.', component: 'StrataChecks' },
     dbJobs: { title: ['Jobs and', 'change log'], sub: 'Every job HEX runs in the background, and every change to the database’s structure, rules and access.', component: 'StrataJobs' },
   };
+  // monitoring: live status of every monitored database, its numbers and details, incidents and alert rules
+  Object.assign(m.pages, {
+    monitor: { title: ['Live', 'monitoring'], sub: 'Every database HEX watches, checked on its own interval: up or down, how busy, how fast, and anything that’s crossed an alert rule.', component: 'MonitorHome' },
+    monDb: { title: ['Database', 'monitor'], sub: '', component: 'MonitorDatabase' },
+    incidents: { title: ['Incidents', 'and alerts'], sub: 'Each time a database crosses an alert rule for long enough, an incident opens. It closes by itself when things are back to normal, or a DBA resolves it.', component: 'MonitorIncidents' },
+    alertRules: { title: ['Alert', 'rules'], sub: 'What counts as a problem: a metric, a threshold and how long it has to last. Rules apply to every monitored database unless they name one.', component: 'MonitorRules' },
+    monTargets: { title: ['Monitored', 'databases'], sub: 'The databases HEX connects to, how, and how often. Use a read-only monitoring login; the password is encrypted and never shown again.', component: 'MonitorTargets' },
+  });
   const nav = m.nav.map(([g, items]) => [g, items.filter(([id]) => id !== 'dbSchema')]).filter(([, items]) => items.length);
   nav.splice(1, 0, ['THIS APP’S DATABASE', [['dbHealth', 'Database health'], ['dbSchema', 'Table map'], ['dbChecks', 'Data checks'], ['dbJobs', 'Jobs and change log']]]);
+  nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['incidents', 'Incidents'], ['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases']]]);
   nav.push(['YOU', [['notifications', 'Notifications'], ['prefs', 'Preferences']]]);
   m.nav = nav;
   m.pages.notifications = { title: ['Your', 'notifications'], sub: 'Alerts and updates from HEX.', component: 'Notifications' };
@@ -182,7 +192,7 @@ export function extendStrata(m) {
   // on its own, HEX is the main area rather than an add-on module
   Object.assign(m, { kind: 'area', order: 1, name: 'HEX' });
   const prev = m.routes;
-  m.routes = async (app) => { if (prev) await prev(app); await routes(app); await lookRoutes(app); };
+  m.routes = async (app) => { if (prev) await prev(app); await routes(app); await lookRoutes(app); await monitorRoutes(app); };
   return m;
 }
 export { MODULES };

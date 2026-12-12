@@ -7,6 +7,7 @@ import { badRequest } from '../../lib/errors.js';
 import { toneOf } from '../generated/factory.js';
 import { catalog } from './catalog.js';
 import { SAMPLE_CATALOGS, expandSample } from './sample-catalogs.js';
+import { estateStatus } from '../../monitor/routes.js';
 
 const UNITS = { B: 0, KB: 1, MB: 2, GB: 3, TB: 4, PB: 5 };
 /** "4.8 TB" → bytes; anything else (—, "8 tables", "Contractual") → null. */
@@ -85,6 +86,10 @@ export async function estate() {
   }).filter(Boolean);
   let live = null;
   const databases = [];
+  const mon = await estateStatus().catch(() => ({}));
+  // a monitored database's live state wins over its recorded status when it is worse
+  const LIVE = { down: ['bad', 'Down'], critical: ['bad', 'Critical alert'], warning: ['warn', 'Alert open'], ok: ['ok', 'Up'], paused: [null, 'Paused'], unknown: [null, 'Waiting'] };
+  const RANK = { bad: 0, warn: 1, ok: 2, done: 3 };
   for (const d of dbs) {
     const b = backups.find((x) => x.database === d.database);
     let cat = null;
@@ -94,7 +99,10 @@ export async function estate() {
     const touching = pipelines.filter((p) => p.from.db === d.database || p.to.db === d.database);
     databases.push({
       id: d.id, name: d.database, platform: d.platform, runs: d.runs, size: d.size, sizeBytes: sizeBytes(d.size), where: d.where_, zone: zoneOf(d.where_),
-      status: d.status, tone: toneOf(d.status), link: `/hex/dbEstate/${d.id}`, catalog: cat,
+      ...((m) => { const recorded = toneOf(d.status); if (!m) return { status: d.status, tone: recorded, live: null };
+        const [lt, ll] = LIVE[m.status]; const worse = lt && RANK[lt] < RANK[recorded];
+        return { status: worse ? ll : d.status, tone: worse ? lt : recorded, live: { status: m.status, label: ll, open: m.open, link: `/hex/monDb/${m.target}` } }; })(mon[d.id]),
+      link: `/hex/dbEstate/${d.id}`, catalog: cat,
       backup: b ? { method: b.backup_method, last: b.last_backup, rpo: b.rpo_target_actual, rto: b.rto_target, test: b.last_restore_test, status: String(b.status || '').trim(), tone: toneOf(b.status) } : null,
       pipes: { in: touching.filter((p) => p.to.db === d.database || (p.both && p.from.db === d.database)).length, out: touching.filter((p) => p.from.db === d.database || (p.both && p.to.db === d.database)).length, bad: touching.filter((p) => p.tone === 'bad').length },
     });

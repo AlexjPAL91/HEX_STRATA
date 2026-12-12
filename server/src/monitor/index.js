@@ -1,0 +1,179 @@
+// HEX monitoring: poll each monitored database on its interval, keep the numbers, and turn alert rules into incidents.
+import { one, many, q, tx } from '../db.js';
+import { open } from './secrets.js';
+import * as postgres from './collectors/postgres.js';
+import { announce } from './channels.js';
+
+/** Collectors by engine. SQL Server, Oracle, MySQL, MongoDB and Snowflake come in later waves. */
+export const COLLECTORS = { postgres };
+export const ENGINES = [
+  { id: 'postgres', name: 'PostgreSQL', ready: true, port: 5432 },
+  { id: 'sqlserver', name: 'SQL Server / Azure SQL', ready: false, port: 1433 },
+  { id: 'oracle', name: 'Oracle', ready: false, port: 1521 },
+  { id: 'mysql', name: 'MySQL / MariaDB', ready: false, port: 3306 },
+  { id: 'mongodb', name: 'MongoDB', ready: false, port: 27017 },
+  { id: 'snowflake', name: 'Snowflake', ready: false, port: 443 },
+];
+
+/** Every metric HEX knows, with how to show it. unit: ms, s, pct, bytes, n, rate */
+export const METRICS = {
+  up: { name: 'Up', unit: 'bool', group: 'Health', about: '1 when HEX could connect and run its checks, 0 when it could not.' },
+  response_ms: { name: 'Response time', unit: 'ms', group: 'Health', about: 'How long HEX took to connect and run its checks.' },
+  connections: { name: 'Connections', unit: 'n', group: 'Health', about: 'Client connections to the server.' },
+  connections_pct: { name: 'Connections used', unit: 'pct', group: 'Health', about: 'Client connections as a share of max_connections.' },
+  active_sessions: { name: 'Active sessions', unit: 'n', group: 'Queries', about: 'Sessions running a query right now.' },
+  idle_in_tx: { name: 'Idle in transaction', unit: 'n', group: 'Queries', about: 'Sessions holding a transaction open while doing nothing.' },
+  idle_in_tx_sec: { name: 'Longest idle transaction', unit: 's', group: 'Queries', about: 'The longest a session has sat idle inside a transaction.' },
+  blocked_sessions: { name: 'Blocked sessions', unit: 'n', group: 'Queries', about: 'Sessions waiting on locks another session holds.' },
+  longest_query_sec: { name: 'Longest running query', unit: 's', group: 'Queries', about: 'How long the oldest running query has been going.' },
+  longest_tx_sec: { name: 'Longest transaction', unit: 's', group: 'Queries', about: 'How long the oldest open transaction has been going.' },
+  tps: { name: 'Transactions per second', unit: 'rate', group: 'Throughput', about: 'Commits and rollbacks per second.' },
+  rollbacks_per_sec: { name: 'Rollbacks per second', unit: 'rate', group: 'Throughput' },
+  rows_written_per_sec: { name: 'Rows written per second', unit: 'rate', group: 'Throughput', about: 'Inserts, updates and deletes per second.' },
+  rows_read_per_sec: { name: 'Rows read per second', unit: 'rate', group: 'Throughput' },
+  cache_hit_pct: { name: 'Cache hit ratio', unit: 'pct', group: 'Throughput', about: 'Share of reads served from memory since the last check.' },
+  temp_bytes_per_sec: { name: 'Temp files written', unit: 'bytes_rate', group: 'Throughput', about: 'Queries spilling to disk because work_mem was too small.' },
+  deadlocks: { name: 'Deadlocks', unit: 'n', group: 'Queries', about: 'Deadlocks since the last check.' },
+  db_size_bytes: { name: 'Database size', unit: 'bytes', group: 'Storage' },
+  xid_age_pct: { name: 'Transaction ID age', unit: 'pct', group: 'Storage', about: 'How close the oldest database is to transaction ID wraparound.' },
+  replication_lag_sec: { name: 'Replication lag', unit: 's', group: 'Backups and replication', about: 'How far the furthest-behind replica is, or how far this replica is behind.' },
+  replicas: { name: 'Replicas connected', unit: 'n', group: 'Backups and replication' },
+  archive_age_sec: { name: 'Since last WAL archived', unit: 's', group: 'Backups and replication', about: 'Time since the last WAL file was archived, while archiving is on.' },
+  archive_failures: { name: 'WAL archive failures', unit: 'n', group: 'Backups and replication', about: 'WAL files that failed to archive since the last check.' },
+};
+
+export async function settings() {
+  const r = await one("SELECT value FROM app_settings WHERE key = 'monitor'");
+  return { retentionDays: 14, ...(r?.value || {}) };
+}
+
+const cmp = { '>': (a, b) => a > b, '>=': (a, b) => a >= b, '<': (a, b) => a < b, '<=': (a, b) => a <= b };
+
+/** Run the collector against a target once, with nothing saved. Used by "Test connection". */
+export async function probe(t, password) {
+  const col = COLLECTORS[t.engine];
+  if (!col) throw new Error(`Monitoring for ${t.engine} isn’t built yet.`);
+  const t0 = Date.now();
+  const c = await col.connect(t, password);
+  try {
+    const r = await col.collect(c, null);
+    return { ok: true, took: Date.now() - t0, version: r.snapshots.info.version, role: r.snapshots.info.role, topQueries: r.snapshots.queries.available, metrics: r.metrics };
+  } finally { await c.end().catch(() => {}); }
+}
+
+/** Poll one target: collect, store, evaluate its rules. Returns { ok, took, error }. */
+export async function poll(id) {
+  const t = await one('SELECT * FROM mon_targets WHERE id = $1', [id]);
+  if (!t) throw new Error('No such monitored database.');
+  const col = COLLECTORS[t.engine];
+  const at = new Date(), t0 = Date.now();
+  let res = null, error = null;
+  if (!col) error = `Monitoring for ${t.engine} isn’t built yet.`;
+  else if (t.mode !== 'direct') error = 'Waiting for its HEX agent to send metrics.';
+  else {
+    let c = null;
+    try {
+      const prev = (await one("SELECT prev FROM mon_snapshots WHERE target_id = $1 AND kind = 'counters'", [id]))?.prev || null;
+      c = await col.connect(t, await open(t.secret));
+      res = await col.collect(c, prev);
+    } catch (e) { error = String(e.message || e).slice(0, 500); }
+    finally { if (c) await c.end().catch(() => {}); }
+  }
+  const took = Date.now() - t0;
+  if (t.mode !== 'direct' && !error) return { ok: true, took };
+  await record(t, at, took, res, error);
+  return { ok: !error, took, error };
+}
+
+/** Save one poll's results (from HEX itself or, later, from an agent) and evaluate the rules. */
+export async function record(t, at, took, res, error) {
+  const metrics = error ? { up: 0 } : { ...res.metrics, response_ms: took };
+  await tx(async (c) => {
+    const keys = Object.keys(metrics).filter((k) => metrics[k] !== null && metrics[k] !== undefined && Number.isFinite(Number(metrics[k])));
+    if (keys.length) await c.q(`INSERT INTO mon_points (target_id, metric, at, value) SELECT $1, m, $2, v FROM unnest($3::text[], $4::float8[]) AS x(m, v)
+      ON CONFLICT DO NOTHING`, [t.id, at, keys, keys.map((k) => Number(metrics[k]))]);
+    if (!error) {
+      for (const [kind, data] of Object.entries(res.snapshots)) await c.q(`INSERT INTO mon_snapshots (target_id, kind, at, data) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (target_id, kind) DO UPDATE SET at = $3, data = $4`, [t.id, kind, at, JSON.stringify(data)]);
+      await c.q(`INSERT INTO mon_snapshots (target_id, kind, at, prev) VALUES ($1, 'counters', $2, $3) ON CONFLICT (target_id, kind) DO UPDATE SET at = $2, prev = $3`, [t.id, at, JSON.stringify(res.prev)]);
+    }
+    await c.q(`UPDATE mon_targets SET last_poll = $2, took_ms = $3, state = $4, last_error = $5, last_ok = CASE WHEN $5::text IS NULL THEN $2 ELSE last_ok END WHERE id = $1`,
+      [t.id, at, took, error ? 'down' : 'up', error]);
+  });
+  await evaluate(t, metrics, at, error);
+}
+
+/** Check every rule that applies to this target against the numbers just collected. */
+export async function evaluate(t, metrics, at = new Date(), error = null) {
+  const rules = await many('SELECT * FROM mon_rules WHERE enabled AND (target_id IS NULL OR target_id = $1) AND (engine IS NULL OR engine = $2)', [t.id, t.engine]);
+  const out = { opened: [], resolved: [] };
+  for (const r of rules) {
+    const v = metrics[r.metric];
+    if (v === null || v === undefined) continue; // no reading (e.g. the database is down, or the metric doesn’t apply): leave things as they are
+    const live = await one("SELECT * FROM mon_incidents WHERE rule_id = $1 AND target_id = $2 AND status <> 'resolved'", [r.id, t.id]);
+    if (cmp[r.op](Number(v), r.threshold)) {
+      const st = await one(`INSERT INTO mon_rule_state (rule_id, target_id, since) VALUES ($1, $2, $3) ON CONFLICT (rule_id, target_id) DO UPDATE SET since = mon_rule_state.since RETURNING since`, [r.id, t.id, at]);
+      const lasted = (at - new Date(st.since)) / 1000;
+      if (live) {
+        const worse = r.op.startsWith('>') ? Math.max(live.peak ?? v, v) : Math.min(live.peak ?? v, v);
+        await q('UPDATE mon_incidents SET value = $2, peak = $3, last_seen = $4 WHERE id = $1', [live.id, v, worse, at]);
+      } else if (lasted >= r.for_sec) {
+        const title = r.metric === 'up' ? `${t.name} is down` : `${r.name} on ${t.name}`;
+        const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen)
+          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9) ON CONFLICT DO NOTHING RETURNING *`, [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, st.since]);
+        if (inc) {
+          await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'opened', $3)", [inc.id, at, describe(r, v, error)]);
+          out.opened.push(inc);
+          await announce('opened', inc, t, r).catch(() => {});
+        }
+      }
+    } else {
+      await q('DELETE FROM mon_rule_state WHERE rule_id = $1 AND target_id = $2', [r.id, t.id]);
+      if (live) {
+        await q("UPDATE mon_incidents SET status = 'resolved', resolved_at = $2, value = $3 WHERE id = $1", [live.id, at, v]);
+        await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'cleared', $3)", [live.id, at, `Back to normal: ${fmt(r.metric, v)}.`]);
+        out.resolved.push(live);
+        await announce('cleared', live, t, r).catch(() => {});
+      }
+    }
+  }
+  return out;
+}
+
+export function fmt(metric, v) {
+  if (v === null || v === undefined) return '—';
+  const u = METRICS[metric]?.unit;
+  const n = Number(v);
+  if (u === 'bool') return n ? 'up' : 'down';
+  if (u === 'pct') return `${n.toFixed(n < 10 ? 1 : 0)}%`;
+  if (u === 'ms') return `${Math.round(n).toLocaleString('en-US')} ms`;
+  if (u === 's') return n >= 3600 ? `${(n / 3600).toFixed(1)} h` : n >= 120 ? `${Math.round(n / 60)} min` : `${Math.round(n)} s`;
+  if (u === 'bytes' || u === 'bytes_rate') { const k = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0, x = n; while (x >= 1024 && i < 4) { x /= 1024; i++; } return `${x.toFixed(x < 10 && i ? 1 : 0)} ${k[i]}${u === 'bytes_rate' ? '/s' : ''}`; }
+  if (u === 'rate') return `${n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US')}/s`;
+  return Math.round(n).toLocaleString('en-US');
+}
+const describe = (r, v, error) => (r.metric === 'up' ? `HEX couldn’t reach the database${error ? `: ${error}` : '.'}` : `${METRICS[r.metric]?.name || r.metric} is ${fmt(r.metric, v)} (rule: ${r.op} ${fmt(r.metric, r.threshold)}${r.for_sec ? ` for ${fmtDur(r.for_sec)}` : ''}).`);
+export const fmtDur = (s) => (s >= 3600 ? `${+(s / 3600).toFixed(1)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
+
+/** The scheduler’s beat: poll every enabled direct target that is due, a few at a time. */
+let busy = false;
+export async function tick({ concurrency = 4 } = {}) {
+  if (busy) return 'Still running the last round';
+  busy = true;
+  try {
+    const due = await many(`SELECT id FROM mon_targets WHERE enabled AND mode = 'direct' AND (last_poll IS NULL OR last_poll + make_interval(secs => interval_sec) <= now() + interval '2 seconds') ORDER BY last_poll NULLS FIRST`);
+    if (!due.length) return 'Nothing due';
+    let i = 0, down = 0;
+    const work = async () => { while (i < due.length) { const id = due[i++].id; const r = await poll(id).catch((e) => ({ ok: false, error: e.message })); if (!r.ok) down++; } };
+    await Promise.all(Array.from({ length: Math.min(concurrency, due.length) }, work));
+    return `Checked ${due.length} ${due.length === 1 ? 'database' : 'databases'}${down ? `, ${down} not reachable` : ''}`;
+  } finally { busy = false; }
+}
+
+/** Keep metrics for the retention period and resolved incidents for a year. */
+export async function cleanUp() {
+  const { retentionDays } = await settings();
+  const a = await one(`WITH d AS (DELETE FROM mon_points WHERE at < now() - make_interval(days => $1) RETURNING 1) SELECT count(*)::int AS n FROM d`, [retentionDays]);
+  const b = await one(`WITH d AS (DELETE FROM mon_incidents WHERE status = 'resolved' AND resolved_at < now() - interval '365 days' RETURNING 1) SELECT count(*)::int AS n FROM d`);
+  return `Removed ${a.n.toLocaleString('en-US')} readings and ${b.n} old incidents`;
+}

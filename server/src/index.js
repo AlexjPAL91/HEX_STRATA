@@ -7,19 +7,22 @@ import { pool } from './db.js';
 import { registerJob, runJob, purgeJobRuns } from './core/jobs.js';
 import { snapshotStats } from './modules/strata/catalog.js';
 import { bootstrap } from './bootstrap.js';
+import { tick as monitorTick, cleanUp as monitorCleanUp } from './monitor/index.js';
 
 const app = await buildApp();
 await migrate((m) => app.log.info(m));
 await bootstrap(app.log);
 await app.listen({ port: config.port, host: config.host });
 
-let timer = null;
+let timer = null, monTimer = null;
 if (config.schedulerEnabled) {
   const every = config.schedulerIntervalSec;
   await registerJob('Report scheduler', 'Runs scheduled reports and sends them to people, groups and areas', `Every ${every} s`, every);
   await registerJob('Automation date checks', 'Fires date-based automations, once per record per day', `Every ${every} s`, every);
   await registerJob('Database statistics', 'Records every table’s rows, writes and size for HEX’s growth figures', 'Daily, first check after midnight', 86400);
   await registerJob('Job history clean-up', 'Removes job history older than 30 days', 'Daily', 86400);
+  await registerJob('Database monitoring', 'Checks each monitored database when its interval is up, and opens or closes incidents', 'Every 15 s', 15);
+  await registerJob('Monitoring clean-up', 'Removes monitoring readings past the retention period', 'Daily', 86400);
   let lastDay = null;
   const daily = async () => {
     const day = new Date().toISOString().slice(0, 10);
@@ -27,16 +30,19 @@ if (config.schedulerEnabled) {
     lastDay = day;
     await runJob('Database statistics', snapshotStats);
     await runJob('Job history clean-up', purgeJobRuns);
+    await runJob('Monitoring clean-up', monitorCleanUp);
   };
   const beat = async () => {
     await runJob('Report scheduler', async () => { const r = await tick(app.log); return Array.isArray(r) ? r.length : r; });
     await runJob('Automation date checks', tickAutomations);
     await daily();
   };
+  // monitoring runs on its own faster beat; only failures go into the job history
+  monTimer = setInterval(() => runJob('Database monitoring', () => monitorTick(), { history: false }).catch((e) => app.log.error({ err: e }, 'monitoring failed')), 15000);
   timer = setInterval(() => beat().catch((e) => app.log.error({ err: e }, 'scheduler failed')), every * 1000);
   beat().catch((e) => app.log.error({ err: e }, 'scheduler failed'));
   app.log.info(`report scheduler checks every ${every}s`);
 }
-const stop = async () => { clearInterval(timer); await app.close(); await pool.end(); process.exit(0); };
+const stop = async () => { clearInterval(timer); clearInterval(monTimer); await app.close(); await pool.end(); process.exit(0); };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);

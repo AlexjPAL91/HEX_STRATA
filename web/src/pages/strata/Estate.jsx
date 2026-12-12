@@ -263,9 +263,10 @@ export function EstateMap({ cfg: given, preview = false, height }) {
     </> : <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: zoneColour[S.zone] }} /><span className="muted">{S.zone}</span><span style={{ flex: 1 }} /><button type="button" className="link" onClick={() => setSel(null)}>Clear</button></div>
       <div><strong style={{ fontSize: 18 }}>{S.name}</strong><div className="muted">{S.runs}</div></div>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><span className={`pill ${TONE[S.tone][0]}`}>{S.status}</span>{S.pipes.bad > 0 && <span className="pill bad">{S.pipes.bad} pipeline{S.pipes.bad > 1 ? 's' : ''} failing</span>}</div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><span className={`pill ${TONE[S.tone][0]}`}>{S.status}</span>{S.live && S.live.label !== S.status && <span className={`pill ${{ down: 'bad', critical: 'bad', warning: 'warn', ok: 'good' }[S.live.status] || ''}`}>Live: {S.live.label}</span>}{S.pipes.bad > 0 && <span className="pill bad">{S.pipes.bad} pipeline{S.pipes.bad > 1 ? 's' : ''} failing</span>}</div>
       {!preview && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <button type="button" className="btn primary small" onClick={() => openMap(S.name)}><Icon name="layers" size={14} />Open table map</button>
+        {S.live && <Link className="btn small" to={S.live.link}><Icon name="pulse" size={14} />Live monitor</Link>}
         <Link className="btn small" to={S.link}>Open record</Link>
       </div>}
       <div className="strata-mini">{[['Platform', S.platform], ['Size', S.size], ['Where', S.where], ['Tables', S.catalog ? `${S.catalog.tables} · ${S.catalog.links} links` : 'No catalog yet']].map(([k, v]) => <div key={k}><span className="muted">{k}</span><strong style={{ wordBreak: 'break-word' }}>{v}</strong></div>)}</div>

@@ -9,7 +9,7 @@ export async function registerJob(name, description, schedule, everySec) {
 }
 
 /** Run a job's function and record the outcome. fn returns a short result: a string, a count, or nothing. */
-export async function runJob(name, fn) {
+export async function runJob(name, fn, { history = true } = {}) {
   const started = new Date(), t0 = Date.now();
   let ok = true, result = '';
   try {
@@ -18,7 +18,7 @@ export async function runJob(name, fn) {
   } catch (e) { ok = false; result = String(e.message || e).slice(0, 500); }
   const took = Date.now() - t0;
   await q(`UPDATE jobs SET last_start = $2, took_ms = $3, ok = $4, result = $5, runs = runs + 1, failures = failures + CASE WHEN $4 THEN 0 ELSE 1 END WHERE name = $1`, [name, started, took, ok, result]);
-  if (!ok || result !== 'Nothing due') await q('INSERT INTO job_runs (job, started, took_ms, ok, result) VALUES ($1, $2, $3, $4, $5)', [name, started, took, ok, result]);
+  if (!ok || (history && result !== 'Nothing due')) await q('INSERT INTO job_runs (job, started, took_ms, ok, result) VALUES ($1, $2, $3, $4, $5)', [name, started, took, ok, result]);
   return { ok, result, took };
 }
 
