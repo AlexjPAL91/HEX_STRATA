@@ -61,3 +61,35 @@ Viewers can read everything except sessions, locks and query text. Analysts can 
 | POST | /api/monitor/incidents/:id/assign | DBA | Assign to someone, or no one |
 | POST | /api/monitor/incidents/:id/resolve | DBA | Resolve, with an optional note |
 | PUT | /api/monitor/settings | admin | How long readings are kept |
+
+### Hex agents
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | /api/monitor/agents | any | Every agent: status, host, version, latest host readings, what it reported it does, its databases |
+| GET | /api/monitor/agents/:id | any | One agent, plus its activity, 24 hours of host readings and its databases' log errors |
+| POST | /api/monitor/agents | DBA | Add an agent `{ name, note }`; returns its token (once) and a config to start from |
+| POST | /api/monitor/agents/:id/token | DBA | Issue a new token; the old one stops working |
+| PUT | /api/monitor/agents/:id | DBA | Rename, note, switch on or off |
+| DELETE | /api/monitor/agents/:id | DBA | Remove (its databases stay, without readings) |
+| GET | /api/monitor/agents/download | DBA | The agent as a zip |
+| GET | /api/monitor/targets/:id/logs?range=1h\|6h\|24h\|7d&level=all\|errors\|WARNING\|SLOW&q= | analyst | Log lines over time, the most frequent messages and the latest lines |
+
+### The agent API (`/api/agent`, `Authorization: Bearer hexa_…`)
+Called by the agent, not by people; outside the sign-in and CSRF checks. An agent can report only on databases assigned to it.
+
+| Method | Path | What |
+|---|---|---|
+| POST | /api/agent/hello | On start and every 10 minutes: version, host, OS, interval, and the databases and logs in its config. Returns the databases Hex assigned to it, and the names it doesn't recognise |
+| POST | /api/agent/report | One database's readings `{ targetId, at, took, result }` or `{ targetId, error }` |
+| POST | /api/agent/host | Host readings `{ cpuPct, memPct, diskPct, diskFreeBytes, load1, cpus, memBytes, uptimeSec }` |
+| POST | /api/agent/logs | Log lines `{ targetId, lines: [{ at, level, message, detail, user, app, durationMs }] }` (up to 2,000) |
+
+## Dex (`/api/dex`)
+Dex reads Hex as the person asking, so it sees what their role allows. Conversations are private to each person.
+
+| Method | Path | What |
+|---|---|---|
+| GET | /api/dex/status | `{ mode: 'builtin' \| 'claude', model }` |
+| POST | /api/dex/ask | `{ message, conversationId?, context?: { page, targetId } }` → `{ conversationId, message: { text, links, tools, mode } }` (30 a minute) |
+| GET | /api/dex/conversations | Your conversations |
+| GET / DELETE | /api/dex/conversations/:id | One conversation with its messages, or delete it |

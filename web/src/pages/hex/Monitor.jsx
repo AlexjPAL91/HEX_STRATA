@@ -1,6 +1,6 @@
 // Hex monitoring pages: live overview, one database's monitor, incidents, alert rules and monitored databases.
 import { useEffect, useMemo, useState } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api.js';
 import { Hero, Card, Stats, Tabs, Notice, Field, Loading, useLoad } from '../../components/ui.jsx';
 import { Icon } from '../../components/icons.jsx';
@@ -161,6 +161,8 @@ export function MonitorDatabase() {
   const meta = useMeta();
   const [d, reload, err] = useLoad(() => api.get(`/api/monitor/targets/${rowId}`), [rowId]);
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'overview');
+  const { search } = useLocation();
+  useEffect(() => { const t = new URLSearchParams(search).get('tab'); if (t) setTab(t); }, [search, rowId]);
   const [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
   useEvery(Math.max(30, d?.target.interval || 60), reload);
   if (!rowId) return <Navigate to="/hex/monitor" replace />;

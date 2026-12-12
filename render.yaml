@@ -14,6 +14,9 @@ services:
       # Encrypts the passwords of monitored databases (32 random bytes). Render makes one; keep it if you ever move hosts.
       - key: MONITOR_KEY
         generateValue: true
+      # Optional: lets Claude write Dex's answers (without it Dex gives built-in answers)
+      - key: ANTHROPIC_API_KEY
+        sync: false
       # Neon connection string, e.g. postgres://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require
       - key: DATABASE_URL
         sync: false

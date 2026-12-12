@@ -1,0 +1,205 @@
+// Dex's tools: each reads Hex through Hex's own API, as the person asking, so Dex sees exactly what they may see.
+// Every tool returns { data } for Claude (compact JSON), { text } in plain language for the built-in answers,
+// and { links } to the pages that show more.
+import { fmt } from '../monitor/index.js';
+
+const pct = (v) => (v == null ? '—' : `${Math.round(v)}%`);
+const gb = (b) => (b == null ? '—' : `${(b / 1024 ** 3).toFixed(b >= 100 * 1024 ** 3 ? 0 : 1)} GB`);
+const ago = (v) => { const s = (Date.now() - new Date(v).getTime()) / 1000; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 129600 ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / 86400)} days ago`; };
+const STATUS = { ok: 'up', warning: 'up with a warning open', critical: 'up with a critical alert open', down: 'DOWN', paused: 'paused', unknown: 'waiting for its first check' };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** Ask Hex's own API as the person: a GET with their sign-in. Returns { ok, status, json }. */
+export function apiFor(app, req) {
+  return async (url) => {
+    const r = await app.inject({ method: 'GET', url, headers: { cookie: req.headers.cookie || '', authorization: req.headers.authorization || '' } });
+    let json = null; try { json = r.json(); } catch { /* not JSON */ }
+    return { ok: r.statusCode < 400, status: r.statusCode, json };
+  };
+}
+
+/** Find a monitored database from a name the person typed, loosely. */
+export async function findDatabase(get, name) {
+  const r = await get('/api/monitor/targets');
+  if (!r.ok) return { error: r.json?.error || 'Monitoring isn’t open to you.' };
+  const list = r.json;
+  if (!name) return { list };
+  const n = String(name).toLowerCase().replace(/\(sample\)/, '').trim();
+  const t = list.find((x) => x.name.toLowerCase() === n) || list.find((x) => x.name.toLowerCase().replace(/\s*\(sample\)/, '') === n)
+    || list.find((x) => x.name.toLowerCase().includes(n)) || list.find((x) => n.includes(x.name.toLowerCase().replace(/\s*\(sample\)/, '')));
+  return t ? { t, list } : { error: `Hex doesn’t monitor a database called “${name}”. It monitors ${list.map((x) => x.name).join(', ') || 'nothing yet'}.`, list };
+}
+/** The databases named in a sentence, longest name first. */
+export function databasesIn(text, list) {
+  const s = String(text).toLowerCase();
+  return list.filter((t) => s.includes(t.name.toLowerCase().replace(/\s*\(sample\)/, ''))).sort((a, b) => b.name.length - a.name.length);
+}
+const TABN = { queries: 'queries', logs: 'log' };
+const dbLink = (t, tab) => ({ label: tab ? `${t.name} ${TABN[tab] || tab}` : t.name, to: `/hex/monDb/${t.id}${tab ? `?tab=${tab}` : ''}` });
+
+export const TOOLS = [
+  {
+    name: 'estate_overview',
+    description: 'Every monitored database with its status (up, down, alerts open), its latest key numbers, and the open incidents. Start here for “how is everything?”',
+    input_schema: { type: 'object', properties: {} },
+    async run(get) {
+      const r = await get('/api/monitor/overview');
+      if (!r.ok) return { error: r.json?.error };
+      const o = r.json, t = o.tally;
+      const data = { tally: t, databases: o.targets.map((d) => ({ name: d.name, status: d.status, via: d.agentId ? 'agent' : d.sample ? 'sample' : d.mode, openAlerts: d.open, responseMs: d.latest.response_ms, connectionsPct: d.latest.connections_pct, tps: d.latest.tps, load: d.latest.db_load, lastCheck: d.lastPoll })),
+        openIncidents: o.incidents.map((i) => ({ id: i.id, title: i.title, severity: i.severity, database: i.target.name, value: i.valueText, since: i.openedAt })) };
+      if (!t.monitored) return { data, text: 'Hex isn’t monitoring any databases yet. Add one under **Monitored databases**, or load the sample data there to try things out.', links: [{ label: 'Monitored databases', to: '/hex/monTargets' }] };
+      const bad = o.targets.filter((d) => d.status !== 'ok');
+      const lines = [`**${t.monitored} databases monitored:** ${[t.ok && `${t.ok} healthy`, t.warning && `${t.warning} with a warning`, t.critical && `${t.critical} with a critical alert`, t.down && `${t.down} down`, t.paused && `${t.paused} paused`, t.unknown && `${t.unknown} not checked yet`].filter(Boolean).join(', ')}.`];
+      for (const d of bad.slice(0, 6)) {
+        const incs = o.incidents.filter((i) => i.target.id === d.id);
+        lines.push(`- **${d.name}** is ${STATUS[d.status]}${incs.length ? `: ${incs.slice(0, 3).map((i) => `${i.title.replace(` on ${d.name}`, '')} (${i.valueText})`).join('; ')}` : ''}`);
+      }
+      if (!bad.length) lines.push('Nothing needs attention right now.');
+      return { data, text: lines.join('\n'), links: [{ label: 'Live monitoring', to: '/hex/monitor' }, ...bad.slice(0, 3).map((d) => dbLink(d))] };
+    },
+  },
+  {
+    name: 'open_problems',
+    description: 'Open problems: incidents on one database that happened together, grouped, with the likely root cause Hex worked out. Use for “what’s wrong?” or “why is X slow?”.',
+    input_schema: { type: 'object', properties: { database: { type: 'string', description: 'Only this database (optional)' }, include_resolved: { type: 'boolean', description: 'Also problems resolved in the last day' } } },
+    async run(get, { database, include_resolved: all } = {}) {
+      let filter = '';
+      if (database) { const f = await findDatabase(get, database); if (f.error) return { error: f.error }; filter = `&target=${f.t.id}`; }
+      const r = await get(`/api/monitor/problems?status=${all ? 'all' : 'open'}${filter}`);
+      if (!r.ok) return { error: r.json?.error };
+      const items = r.json.items.filter((p) => p.status === 'open' || Date.now() - new Date(p.resolvedAt) < 86400e3).slice(0, 15);
+      const data = items.map((p) => ({ id: p.id, title: p.title, database: p.target.name, severity: p.severity, status: p.status, likelyCause: p.cause, incidents: p.incidents, opened: p.openedAt, resolved: p.resolvedAt }));
+      if (!items.length) return { data, text: `No open problems${database ? ` on ${database}` : ''}. Everything Hex watches is within its rules.`, links: [{ label: 'Problems', to: '/hex/problems' }] };
+      const lines = [`**${plural(items.filter((p) => p.status === 'open').length, 'open problem', 'open problems')}${database ? ` on ${database}` : ''}:**`];
+      for (const p of items.slice(0, 6)) lines.push(`- **${p.target.name}**: ${p.title} (${p.severity}, ${plural(p.incidents || 1, 'incident', 'incidents')}, since ${ago(p.openedAt)}).${p.cause ? ` Likely cause: ${p.cause}` : ''}`);
+      return { data, text: lines.join('\n'), links: items.slice(0, 3).map((p) => ({ label: `Problem: ${p.title}`, to: `/hex/problems/${p.id}` })) };
+    },
+  },
+  {
+    name: 'database_summary',
+    description: 'One database in detail: status, latest numbers (response time, connections, load, cache hits, size, replication lag, server CPU/memory/disk if an agent measures it), open incidents, version and role.',
+    input_schema: { type: 'object', properties: { database: { type: 'string', description: 'The database’s name in Hex' } }, required: ['database'] },
+    async run(get, { database }) {
+      const f = await findDatabase(get, database); if (f.error) return { error: f.error };
+      const r = await get(`/api/monitor/targets/${f.t.id}`);
+      if (!r.ok) return { error: r.json?.error };
+      const d = r.json, T = d.target, L = d.latest, I = d.info;
+      const live = d.incidents.filter((i) => i.status !== 'resolved');
+      const data = { name: T.name, status: T.status, lastCheck: T.lastPoll, lastError: T.lastError, via: T.agentName ? `Hex agent ${T.agentName}` : T.mode, version: I?.version, role: I?.role, latest: Object.fromEntries(Object.entries(L).map(([k, v]) => [k, fmt(k, v)])), openIncidents: live.map((i) => ({ title: i.title, severity: i.severity, value: i.valueText, since: i.openedAt })) };
+      const lines = [`**${T.name}** is ${STATUS[T.status]}${T.lastPoll ? `, checked ${ago(T.lastPoll)}` : ''}${I ? ` · ${I.role === 'replica' ? 'replica' : 'primary'}, ${I.version}` : ''}.`];
+      if (T.status === 'down') lines.push(`Last error: ${T.lastError}`);
+      const nums = [['Response', 'response_ms'], ['Database load', 'db_load'], ['Connections used', 'connections_pct'], ['Transactions', 'tps'], ['Cache hits', 'cache_hit_pct'], ['Size', 'db_size_bytes'], ['Replication lag', 'replication_lag_sec'], ['Blocked sessions', 'blocked_sessions'], ['Server CPU', 'host_cpu_pct'], ['Server memory', 'host_mem_pct'], ['Server disk', 'host_disk_pct']]
+        .filter(([, k]) => L[k] !== undefined && L[k] !== null).map(([n, k]) => `${n} ${fmt(k, L[k])}`);
+      if (nums.length) lines.push(nums.join(' · '));
+      lines.push(live.length ? `Open: ${live.map((i) => `${i.title.replace(` on ${T.name}`, '')} (${i.valueText}, ${i.severity})`).join('; ')}.` : 'No alerts open.');
+      return { data, text: lines.join('\n'), links: [dbLink(T)] };
+    },
+  },
+  {
+    name: 'top_queries',
+    description: 'The queries using the most time on a database in the last 24 hours, and any that got markedly slower than in the week before (regressions). Needs the analyst or DBA role.',
+    input_schema: { type: 'object', properties: { database: { type: 'string', description: 'The database’s name; leave out to check every database for regressions' } } },
+    async run(get, { database } = {}) {
+      const f = await findDatabase(get, database); if (f.error) return { error: f.error };
+      const targets = f.t ? [f.t] : f.list;
+      const out = [], lines = [], links = [];
+      for (const t of targets) {
+        const r = await get(`/api/monitor/targets/${t.id}/queries`);
+        if (r.status === 403) return { error: r.json?.error || 'Query details are for Hex analysts and DBAs.' };
+        if (!r.ok) continue;
+        const items = r.json.items, slow = items.filter((x) => x.slower);
+        out.push({ database: t.name, top: items.slice(0, 5).map((x) => ({ query: x.query.slice(0, 300), shareOfTime: Math.round(x.share * 100), meanMs: Math.round(x.meanMs * 10) / 10, calls: x.calls, slowerThanUsual: x.slower ? Math.round(x.slower * 10) / 10 : null })), regressions: slow.map((x) => ({ query: x.query.slice(0, 300), meanMs: x.meanMs, beforeMs: x.before, times: x.slower })) });
+        for (const x of slow) { lines.push(`- **${t.name}**: \`${x.query.slice(0, 110)}${x.query.length > 110 ? '…' : ''}\` now takes ${fmt('response_ms', x.meanMs)} a call, ${x.slower.toFixed(1)}× its usual ${fmt('response_ms', x.before)}.`); links.push(dbLink(t, 'queries')); }
+        if (f.t && items.length) { lines.push(`Most time on **${t.name}** in the last 24 hours:`); for (const x of items.slice(0, 3)) lines.push(`- ${Math.round(x.share * 100)}% · \`${x.query.slice(0, 100)}${x.query.length > 100 ? '…' : ''}\` (${fmt('response_ms', x.meanMs)} a call, ${x.calls.toLocaleString('en-US')} calls)`); if (!links.length) links.push(dbLink(t, 'queries')); }
+      }
+      const reg = out.reduce((n, o) => n + o.regressions.length, 0);
+      const head = reg ? `**${plural(reg, 'query has', 'queries have')} got markedly slower** than in the week before:` : `No query has got markedly slower${f.t ? ` on ${f.t.name}` : ' on any database'}.`;
+      return { data: out, text: [head, ...lines].join('\n'), links: links.slice(0, 4) };
+    },
+  },
+  {
+    name: 'what_changed',
+    description: 'What happened in a time window: deploys, config changes, restarts, maintenance and notes on the timeline, plus incidents that opened. Use for “what changed?”, “what happened last night?”.',
+    input_schema: { type: 'object', properties: { database: { type: 'string' }, hours: { type: 'number', description: 'How far back, in hours (default 24)' } } },
+    async run(get, { database, hours = 24 } = {}) {
+      hours = Math.min(24 * 30, Math.max(1, Number(hours) || 24));
+      let t = null;
+      if (database) { const f = await findDatabase(get, database); if (f.error) return { error: f.error }; t = f.t; }
+      const from = new Date(Date.now() - hours * 3600e3).toISOString();
+      const ev = await get(`/api/monitor/events?from=${from}${t ? `&target=${t.id}` : ''}`);
+      const inc = await get(`/api/monitor/incidents?status=all${t ? `&target=${t.id}` : ''}`);
+      if (!ev.ok) return { error: ev.json?.error };
+      const events = ev.json.filter((e) => new Date(e.at) <= new Date());
+      const incs = (inc.json?.items || inc.json || []).filter((i) => new Date(i.openedAt) >= new Date(from));
+      const data = { hours, events: events.map((e) => ({ at: e.at, kind: e.kind, title: e.title, detail: e.detail, database: e.target || 'all databases', by: e.who || e.source })), incidentsOpened: incs.map((i) => ({ at: i.openedAt, title: i.title, severity: i.severity, status: i.status })) };
+      const span = hours % 24 === 0 ? plural(hours / 24, 'day', 'days') : plural(hours, 'hour', 'hours');
+      const lines = [`**In the last ${span}${t ? ` on ${t.name}` : ''}:** ${plural(events.length, 'change or event', 'changes and events')}, ${plural(incs.length, 'incident opened', 'incidents opened')}.`];
+      for (const e of events.slice(0, 8)) lines.push(`- ${ago(e.at)} · **${e.kind}** · ${e.title}${e.target ? ` (${e.target})` : ' (all databases)'}${e.detail ? ` — ${e.detail}` : ''}`);
+      if (incs.length) {
+        const by = {};
+        for (const i of incs) { const k = i.title; by[k] = (by[k] || 0) + 1; }
+        lines.push(`Incidents: ${Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${k}${n > 1 ? ` ×${n}` : ''}`).join('; ')}.`);
+      }
+      return { data, text: lines.join('\n'), links: [t ? dbLink(t) : { label: 'Incident calendar', to: '/hex/incidents' }] };
+    },
+  },
+  {
+    name: 'capacity',
+    description: 'Storage: each database’s size, how fast it grows a day, its storage limit, and the date it fills at that rate. Also server disk use where an agent measures it.',
+    input_schema: { type: 'object', properties: { database: { type: 'string', description: 'Leave out for every database' } } },
+    async run(get, { database } = {}) {
+      const f = await findDatabase(get, database); if (f.error) return { error: f.error };
+      const targets = f.t ? [f.t] : f.list, out = [];
+      for (const t of targets) {
+        const r = await get(`/api/monitor/targets/${t.id}/capacity`);
+        if (!r.ok || r.json.now == null) continue;
+        out.push({ t, ...r.json });
+      }
+      const data = out.map((c) => ({ database: c.t.name, size: gb(c.now), growthPerDay: gb(c.perDay), limit: c.limitGb ? `${c.limitGb} GB` : null, usedPct: c.usedPct, daysToFull: c.daysToFull, fullOn: c.fullOn }));
+      if (!out.length) return { data, text: 'Hex doesn’t have size readings yet.' };
+      const soon = out.filter((c) => c.daysToFull != null).sort((a, b) => a.daysToFull - b.daysToFull);
+      const lines = [soon.length && soon[0].daysToFull < 90 ? `**${soon[0].t.name} fills first:** in about ${Math.round(soon[0].daysToFull)} days at its current growth.` : '**No database is due to fill in the next 90 days** at current growth.'];
+      for (const c of out.sort((a, b) => (a.daysToFull ?? 1e9) - (b.daysToFull ?? 1e9)).slice(0, 8))
+        lines.push(`- **${c.t.name}**: ${gb(c.now)}${c.limitGb ? ` of ${c.limitGb} GB (${pct(c.usedPct)})` : ''}, growing ${gb(c.perDay)} a day${c.daysToFull != null ? `; full ${c.daysToFull < 1 ? 'now' : `in ~${Math.round(c.daysToFull)} days`}` : c.limitGb ? '' : '; no limit set'}`);
+      return { data, text: lines.join('\n'), links: soon.slice(0, 2).map((c) => dbLink(c.t)) };
+    },
+  },
+  {
+    name: 'agents_status',
+    description: 'Hex agents: which are online, what each does (the databases it checks, the server it measures, the logs it reads), their version, and any problems they reported.',
+    input_schema: { type: 'object', properties: {} },
+    async run(get) {
+      const r = await get('/api/monitor/agents');
+      if (!r.ok) return { error: r.json?.error };
+      const A = r.json.items;
+      const data = A.map((a) => ({ name: a.name, status: a.status, version: a.version, outdated: a.outdated, host: a.hostname, lastSeen: a.lastSeen, databases: a.targets.map((t) => t.name), configuredDatabases: (a.reported?.databases || []).map((d) => d.target), logs: (a.reported?.logs || []).map((l) => l.path), server: a.host && { cpuPct: a.host.cpuPct, memPct: a.host.memPct, diskPct: a.host.diskPct } }));
+      if (!A.length) return { data, text: 'No Hex agents yet. Agents check databases Hex can’t reach directly; add one under **Hex agents**.', links: [{ label: 'Hex agents', to: '/hex/monAgents' }] };
+      const lines = [`**${A.filter((a) => a.status === 'online').length} of ${A.length} agents online.**`];
+      for (const a of A) {
+        const unknown = (a.reported?.databases || []).filter((d) => !a.targets.some((t) => t.name === d.target)).map((d) => d.target);
+        lines.push(`- **${a.name}** (${a.status === 'online' ? 'online' : a.status === 'offline' ? `not reporting for ${ago(a.lastSeen).replace(' ago', '')}` : a.status}) checks ${a.targets.map((t) => t.name).join(', ') || 'nothing in Hex yet'}${a.reported?.logs?.length ? `, reads ${plural(a.reported.logs.length, 'log', 'logs')}` : ''}${a.host?.diskPct > 90 ? `; its server’s disk is ${pct(a.host.diskPct)} full` : ''}${unknown.length ? `; its config names ${unknown.join(', ')}, which Hex doesn’t monitor` : ''}${a.outdated ? `; running ${a.version}, update to ${r.json.version}` : ''}.`);
+      }
+      return { data, text: lines.join('\n'), links: [{ label: 'Hex agents', to: '/hex/monAgents' }, ...A.filter((a) => a.status === 'offline').slice(0, 2).map((a) => ({ label: a.name, to: `/hex/monAgents?id=${a.id}` }))] };
+    },
+  },
+  {
+    name: 'recent_logs',
+    description: 'A database’s log (read by its Hex agent): counts of errors, warnings and slow statements, and the most frequent messages. Needs the analyst or DBA role.',
+    input_schema: { type: 'object', properties: { database: { type: 'string' }, hours: { type: 'number', description: '1, 6, 24 or 168 (default 24)' } }, required: ['database'] },
+    async run(get, { database, hours = 24 }) {
+      const f = await findDatabase(get, database); if (f.error) return { error: f.error };
+      const range = hours <= 1 ? '1h' : hours <= 6 ? '6h' : hours <= 24 ? '24h' : '7d';
+      const r = await get(`/api/monitor/targets/${f.t.id}/logs?range=${range}`);
+      if (!r.ok) return { error: r.json?.error };
+      const L = r.json;
+      if (!L.hasAgent) return { data: { hasLogs: false }, text: `Hex doesn’t read ${f.t.name}’s logs: that needs a Hex agent on its server.`, links: [{ label: 'Hex agents', to: '/hex/monAgents' }] };
+      const n = L.series.reduce((a, s) => ({ errors: a.errors + s.errors, warnings: a.warnings + s.warnings, slow: a.slow + s.slow }), { errors: 0, warnings: 0, slow: 0 });
+      const data = { range, ...n, top: L.top.slice(0, 8).map((g) => ({ level: g.level, message: g.pattern, lines: g.n, example: g.example.slice(0, 300) })) };
+      const lines = [`**${f.t.name}’s log, last ${range}:** ${n.errors.toLocaleString('en-US')} errors, ${n.warnings} warnings, ${n.slow} slow statements.`];
+      for (const g of L.top.slice(0, 4)) lines.push(`- ${g.n.toLocaleString('en-US')} × ${g.level === 'SLOW' ? 'slow' : g.level}: \`${g.pattern.slice(0, 120)}\``);
+      return { data, text: lines.join('\n'), links: [dbLink(f.t, 'logs')] };
+    },
+  },
+];
+export const TOOL = Object.fromEntries(TOOLS.map((t) => [t.name, t]));

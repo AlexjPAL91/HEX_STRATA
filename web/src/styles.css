@@ -880,3 +880,37 @@ a.bd-ring:hover { background: var(--surface2); }
 .lg-list li.open .lg-msg { white-space: normal; overflow-wrap: anywhere; }
 .lg-more { padding: 0 4px 10px 152px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; } .lg-more pre { margin: 0; white-space: pre-wrap; }
 @media (max-width: 700px) { .lg-list li > button { grid-template-columns: 1fr auto; } .lg-list time { grid-column: 1 / -1; } .lg-more { padding-left: 4px; } }
+
+/* ---------- Dex drawer ---------- */
+.dex-drawer { position: fixed; z-index: 45; top: calc(var(--hdr-h, 110px) + 8px); right: 12px; bottom: 12px; width: min(440px, calc(100vw - 24px)); display: flex; flex-direction: column;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28); overflow: hidden; font-size: 14px; }
+.dex-drawer-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 14px; border-bottom: 1px solid var(--line2);
+  background: linear-gradient(135deg, color-mix(in srgb, #C9CED6 22%, var(--surface)), var(--surface) 60%); }
+.dex-title { flex: 1; display: flex; flex-direction: column; min-width: 0; } .dex-title .muted { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dex-body, .dex-history { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.dex-hello p { margin: 0 0 6px; } .dex-hello .muted { font-size: 13px; }
+.dex-msg { max-width: 100%; } .dex-msg.user { align-self: flex-end; max-width: 85%; background: var(--brand); color: var(--brand-ink, #fff); padding: 8px 12px; border-radius: 14px 14px 4px 14px; }
+.dex-msg.user p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dex-msg.dex { align-self: stretch; background: var(--surface2, var(--bg)); border: 1px solid var(--line2); padding: 10px 12px; border-radius: 14px 14px 14px 4px; }
+.dex-text p { margin: 0 0 8px; } .dex-text p:last-child, .dex-text ul:last-child { margin-bottom: 0; }
+.dex-text ul { margin: 0 0 8px; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+.dex-text code { font-size: 12px; overflow-wrap: anywhere; background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 4px; border-radius: 4px; }
+.dex-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.dex-link { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 12.5px; color: var(--link); text-decoration: none; background: var(--surface); }
+.dex-link:hover { border-color: var(--link); }
+.dex-used { font-size: 11.5px; margin-top: 8px; }
+.dex-typing { display: inline-flex; gap: 4px; padding: 4px 0; } .dex-typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); animation: dex-dot 1s ease-in-out infinite; }
+.dex-typing i:nth-child(2) { animation-delay: .15s; } .dex-typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes dex-dot { 0%, 100% { opacity: .3; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .dex-typing i { animation: none; opacity: .7; } }
+.dex-foot { border-top: 1px solid var(--line2); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.dex-sugg { display: flex; flex-wrap: wrap; gap: 6px; }
+.dex-chip { all: unset; cursor: pointer; font-size: 12.5px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.dex-chip:hover { border-color: var(--link); color: var(--link); } .dex-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dex-input { display: flex; gap: 8px; align-items: flex-end; }
+.dex-input textarea { flex: 1; resize: none; min-height: 38px; max-height: 140px; field-sizing: content; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
+.dex-input textarea:focus { outline: 2px solid var(--focus); outline-offset: 0; }
+.dex-hist { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line2); padding: 6px 0; }
+.dex-hist > button:first-child { all: unset; cursor: pointer; flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 4px; border-radius: 8px; }
+.dex-hist > button:first-child span:first-child { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .dex-hist .muted { font-size: 12px; }
+.dex-hist.on > button:first-child { background: color-mix(in srgb, var(--link) 10%, transparent); } .dex-hist > button:first-child:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }

@@ -3,7 +3,8 @@
 Hex connects to each monitored database with a read-only login, checks it on its own interval (15 seconds to an hour), keeps every reading, and opens an incident when a reading crosses an alert rule for long enough. Incidents close by themselves when things are back to normal, or a DBA resolves them.
 
 **Ready now:** PostgreSQL 10 and later, including Azure Database for PostgreSQL, Amazon RDS and Aurora, Google Cloud SQL and Neon.
-**Next:** a Hex agent for databases Hex can't reach directly, then SQL Server / Azure SQL, Oracle, MySQL, MongoDB and Snowflake. They can already be added under Monitored databases; Hex starts checking them once their collector ships.
+**Also ready:** the **Hex agent**, for PostgreSQL databases Hex can't reach directly. It also measures the database server and reads the database logs.
+**Next:** SQL Server / Azure SQL, Oracle, MySQL, MongoDB and Snowflake. They can already be added under Monitored databases; Hex starts checking them once their collector ships.
 
 ## Pages (Hex › Monitoring)
 - **Live monitoring**: every monitored database as a card (up or down, response time, connections, transactions, cache hits, last hour's trend), open incidents and what cleared in the last 7 days. Refreshes every 30 seconds.
@@ -12,10 +13,13 @@ Hex connects to each monitored database with a read-only login, checks it on its
   - *Top queries*: from `pg_stat_statements`, time spent since the previous check and since statistics were last reset. Hex's own monitoring queries are left out.
   - *Sessions and locks*: blocking chains, with the session at the head of each chain, and every client session in this database.
   - *Backups and replication*: WAL archiving (last archived, failures), the database's record from Backups and recovery, replicas with their lag, replication slots and the WAL they hold back.
+  - *Logs* (databases checked through an agent): log lines over time by kind (errors, warnings, slow statements), the most frequent messages, and the latest lines with their detail, user and application. Filter by kind; search messages and details.
   - *Alerts*: this database's incidents and the rules that apply to it.
+  - With an agent, *Overview* adds **Server CPU, memory and disk** charts, and the status bar links to the agent.
 - **Incidents**: open, acknowledged and resolved. Each incident has a chart of its metric, a timeline, notes and an assignee.
 - **Alert rules**: metric, threshold, how long it must last, severity, and which databases the rule covers (every database, one engine, or one database). Hex starts with 13 rules.
-- **Monitored databases**: add, test, change, pause and remove databases. Admins also set how long readings are kept (14 days by default).
+- **Monitored databases**: add, test, change, pause and remove databases. *Connect* is **Directly from Hex** or **Through a Hex agent**. Admins also set how long readings are kept (14 days by default).
+- **Hex agents**: every agent as a card: online or not, its host, version, and live CPU, memory and disk. Each card spells out **what it does**: the databases it checks and how often, the server it measures, and the log files it reads. It also flags anything in its config that Hex doesn't monitor. Open an agent for its databases, 24 hours of server charts, its counters and its activity (starts, failed checks, token changes). DBAs add agents, issue new tokens, switch agents off and remove them, and download the agent.
 
 Monitored databases linked to a row in **Databases** colour the estate map on Bedrock with their live status. A database's live status replaces its recorded status on the map when the live status is worse. The map's details panel has a **Live monitor** button.
 
@@ -51,22 +55,52 @@ Monitored databases linked to a row in **Databases** colour the estate map on Be
   - Hex adds restarts and version upgrades by itself.
   - The API is `GET/POST /api/monitor/events` and `DELETE /api/monitor/events/:id` (DBAs).
 
+## Hex agents
+An agent is a small Node.js program (`agent/`) that runs inside a network Hex can't reach. It only connects out, to Hex over HTTPS, so nothing has to be opened inward.
+- **Each round** (its `interval`, 60 s by default), it checks each database in its config file with the same collector Hex uses directly. Then it measures its own server (CPU, memory, disk, load) and sends everything to Hex.
+- **Every 15 seconds,** it reads new lines from the database logs and sends errors, warnings and slow statements.
+- **Logs:** the agent reads text logs whose line prefix starts with a timestamp, and `csvlog`. It follows rotated files (`postgresql-*.log`). Ordinary `LOG` lines are dropped, except `duration:` lines, which become slow statements (set `log_min_duration_statement`).
+- **Passwords:** database passwords stay in the agent's `hex-agent.json` and never reach Hex. Hex keeps only a SHA-256 fingerprint of each agent's token and shows the token once. A new token stops the old one at once.
+- **Assignment:** a database set to *Through a Hex agent* gets readings only from the agent it's assigned to. If no agent is chosen, the first agent whose config names it takes it on. An agent can report only on its own databases.
+- **Status:** an agent is *online* if heard from within three intervals (at least 3 minutes). Starting with an older version than Hex offers shows *Update available*.
+- **Host alert rules:** host disk nearly full (>90% for 5 min, warning), host disk full (≥97%, critical), host CPU busy (>90% for 10 min) and host memory nearly full (>95% for 10 min). Server CPU and memory also learn a normal band.
+- **Install:** *Hex agents › Download the agent* gives a zip with the program, a `Dockerfile` and a systemd unit. Instructions are in `agent/README.md`. Log lines are kept as long as readings.
+
 ## Sample data
 **Monitored databases › Sample monitoring data** (admins) adds five pretend PostgreSQL databases: orders-prod with its orders-replica, billing-pg, Axis app (sample) and inventory-pg.
 - **History:** a week of readings (15-minute steps, then every minute for the last day), learned baselines, and three days of incidents and problems replayed from the scripted trouble. They also come with storage limits and a few events.
+- **Agents:** orders-prod, orders-replica and inventory-pg are checked through sample agents (orders-db01, orders-db02, warehouse-01). These come with server readings and logs: lock timeouts, a deadlock and the archiving batch's slow updates on orders-prod, recovery conflicts on the replica, and a warehouse scanner failing to sign in to inventory-pg. The warehouse server's disk is over 90%, so its incident is already open. warehouse-01 runs an older agent version. A fourth agent, plant-historian, stopped reporting two days ago, and its config names two databases Hex doesn't monitor.
 - **Live:** after loading, the simulator checks them every minute like real databases. orders-prod has a lock storm at :10 every third hour (UTC), and its replica falls behind during it. billing-pg has a slow full-table read at :35 every fourth hour, and its payments query is 2.7× slower since a deploy 20 hours ago.
 - **Notifications:** samples send none and are marked "Sample". **Remove sample data** takes away everything they added, including the orders-prod and billing-pg rows in Databases and two pipelines.
 - **New installs:** with `LOAD_DEMO_DATA=true`, the samples load by themselves on the first start.
 - The simulator is in `server/src/monitor/sample.js`.
 
 ## Dex
-The silver hexagon in the top bar is the home of **Dex**, Hex's AI agent. Today it opens a panel saying Dex is coming. The mark is in `web/src/dex.jsx` (`DexMark`), redrawn from the supplied artwork in `docs/brand/dex-mark.png`.
+The silver hexagon in the top bar opens **Dex**, Hex's assistant. Ask in plain words, for example:
+- How is everything doing? / Is anything wrong?
+- Which queries got slower? / What changed on billing-pg in the last 2 days?
+- When will storage run out? / What does each agent do?
+- Any errors in the inventory-pg log?
+
+**How it answers**
+- **Reading Hex:** Dex looks things up through Hex's own API **as the person asking**, so it sees exactly what their role allows. A viewer asking about query text is told it's for analysts and DBAs. Dex only reads: it can't change Hex or the databases.
+- **Tools:** Dex has 8: estate overview, open problems (with likely causes), one database's summary, top and regressed queries, what changed (events and incidents in a window), storage forecast, agents, and a database's log.
+- **Built-in answers** (the default) pick tools from the question's words and join their plain-language summaries. On a database's page, "this database" means that one; a database named in the question wins.
+- **With Claude:** set `ANTHROPIC_API_KEY` (and optionally `DEX_MODEL`, default `claude-sonnet-5-5`). Claude then reads the question, decides which tools to call (up to 6 rounds), and writes the answer from what they return. If Claude can't be reached, Dex answers built-in and says so.
+- **Each answer** shows links to the pages that show more, and which tools it used.
+
+**Conversations** are kept per person (the clock button lists them; delete any). The panel suggests questions for the page you're on.
+
+**Code:** `server/src/dex/` (`tools.js`, `brain.js`, `routes.js`), `web/src/dex.jsx`, migration `006_dex.sql`. The mark (`DexMark`) is redrawn from `docs/brand/dex-mark.png`.
 
 ## Who can do what
 | | Viewer | Analyst | DBA / admin |
 |---|---|---|---|
 | Status, charts, backups and replication, incidents, rules | ✓ | ✓ | ✓ |
-| Sessions, locks and query text | | ✓ | ✓ |
+| Sessions, locks, query text and database logs | | ✓ | ✓ |
+| Hex agents: see them and what they do | ✓ | ✓ | ✓ |
+| Add agents, new tokens, switch off or remove, download | | | ✓ |
+| Ask Dex (it sees what you see) | ✓ | ✓ | ✓ |
 | Acknowledge incidents, add notes | | ✓ | ✓ |
 | Resolve and assign incidents; add or change databases and rules; check now | | | ✓ |
 | How long readings are kept | | | admins |
@@ -108,4 +142,5 @@ Today, opened critical and warning incidents, and cleared critical incidents, go
 - `server/src/modules/generated/hex/migrations/002_monitoring.sql`: tables and the starter rules.
 - `web/src/pages/hex/Monitor.jsx`, `Problems.jsx`, `Topology.jsx`, and `charts.jsx` (line charts with normal bands, the load chart, sparklines and the plan tree).
 - `server/src/modules/generated/hex/migrations/003_insights.sql`: load samples, baselines, problems, query history and the anomaly rules.
-- Tests: `server/test/04-monitor.test.js` and `05-insights.test.js`. The test database monitors itself through a real `hex_monitor` login.
+- `server/src/monitor/agents.js`: the agent API (`/api/agent/*`), agent admin, host readings and logs. `agent/`: the agent itself.
+- Tests: `server/test/04-monitor.test.js`, `05-insights.test.js`, `06-sample.test.js`, `07-agent.test.js` (the real agent end to end against a real PostgreSQL) and `08-dex.test.js`. The test database monitors itself through a real `hex_monitor` login.

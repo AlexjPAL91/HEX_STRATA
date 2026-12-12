@@ -247,7 +247,7 @@ export function extendStrata(m) {
   // on its own, Hex is the main area rather than an add-on module
   Object.assign(m, { kind: 'area', order: 1, name: 'Hex' });
   const prev = m.routes;
-  m.routes = async (app) => { if (prev) await prev(app); await routes(app); await lookRoutes(app); await monitorRoutes(app); };
+  m.routes = async (app) => { if (prev) await prev(app); await routes(app); await lookRoutes(app); await monitorRoutes(app); await (await import('../../dex/routes.js')).default(app); };
   return m;
 }
 export { MODULES };

@@ -55,6 +55,7 @@ const P = {
   upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
   download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
   back: 'M15 6l-6 6 6 6',
+  close: 'M6 6l12 12M18 6L6 18',
   report: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3',
   chevron: 'M9 6l6 6-6 6',
   down: 'M6 9l6 6 6-6',
