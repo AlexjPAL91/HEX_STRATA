@@ -33,6 +33,33 @@ export async function connect(t, password) {
   return client;
 }
 
+// Database load: what active sessions are waiting on, sampled a few times per check (like active session history).
+const WAIT = (t) => (!t ? 'CPU' : ['Lock', 'LWLock', 'IO', 'IPC', 'Client'].includes(t) ? t : 'Other');
+export const WAIT_CLASSES = ['CPU', 'IO', 'Lock', 'LWLock', 'IPC', 'Client', 'Other'];
+async function sampleLoad(c, vnum, samples, spacingMs) {
+  const waits = Object.fromEntries(WAIT_CLASSES.map((w) => [w, 0]));
+  const items = new Map();
+  const qid = vnum >= 140000 ? 'query_id::text' : 'NULL::text';
+  for (let i = 0; i < samples; i++) {
+    if (i) await new Promise((r) => setTimeout(r, spacingMs));
+    const rows = (await c.query(`SELECT usename AS user, application_name AS app, wait_event_type AS wt, wait_event AS we, ${qid} AS qid, left(query, 400) AS q
+      FROM pg_stat_activity WHERE state = 'active' AND backend_type = 'client backend' AND datname = current_database()
+        AND pid <> pg_backend_pid() AND application_name <> 'Hex monitor'`)).rows;
+    for (const r of rows) {
+      const w = WAIT(r.wt);
+      waits[w]++;
+      const k = `${r.qid || r.q}|${r.user}|${w}`;
+      const it = items.get(k) || { qid: r.qid || null, query: r.q, user: r.user, app: r.app, wait: w, event: r.we ? `${r.wt}: ${r.we}` : 'CPU', n: 0 };
+      it.n++;
+      items.set(k, it);
+    }
+  }
+  for (const w of WAIT_CLASSES) waits[w] = waits[w] / samples;
+  const load = WAIT_CLASSES.reduce((n, w) => n + waits[w], 0);
+  const top = [...items.values()].map((it) => ({ ...it, aas: it.n / samples, n: undefined })).sort((a, b) => b.aas - a.aas).slice(0, 25);
+  return { samples, load, waits, top };
+}
+
 const num = (v) => (v === null || v === undefined ? null : Number(v));
 const clip = (s, n = 2000) => (s && s.length > n ? s.slice(0, n) + '…' : s);
 
@@ -52,6 +79,11 @@ export async function collect(c, prev = null) {
     EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements') AS pgss,
     (SELECT setting FROM pg_settings WHERE name = 'shared_preload_libraries') AS preload,
     (SELECT max(age(datfrozenxid)) FROM pg_database)::bigint AS xid_age`);
+
+  const ts = Date.now();
+  const ash = await sampleLoad(c, info.vnum, Number(process.env.HEX_ASH_SAMPLES || 5), Number(process.env.HEX_ASH_SPACING_MS || 1000));
+  // the pauses between load samples are Hex's own waiting, not the database being slow: kept out of response time
+  const sampleMs = Date.now() - ts;
 
   // sessions across the whole server (connections count against max_connections server-wide)
   const sess = await rows(`SELECT pid, datname, usename, application_name AS app, client_addr::text AS client, backend_type, state,
@@ -84,7 +116,7 @@ export async function collect(c, prev = null) {
       (SELECT status FROM pg_stat_wal_receiver LIMIT 1) AS receiver, (SELECT sender_host FROM pg_stat_wal_receiver LIMIT 1) AS upstream`) : null;
 
   // top queries, as the change since the last poll
-  let statements = null, queries = { available: info.pgss, reason: null, items: [] };
+  let statements = null, statementDeltas = [], queries = { available: info.pgss, reason: null, items: [] };
   if (!info.pgss) queries.reason = /pg_stat_statements/.test(info.preload || '') ? 'extension' : 'preload';
   else {
     const col = info.vnum >= 130000 ? { total: 'total_exec_time', mean: 'mean_exec_time' } : { total: 'total_time', mean: 'mean_time' };
@@ -97,6 +129,9 @@ export async function collect(c, prev = null) {
       const before = prev?.statements || {};
       const since = prev?.at ? (now - prev.at) / 1000 : null;
       queries.window = since;
+      // every query's cost since the last check, for query history (not just the top 50 shown)
+      statementDeltas = st.map((x) => { const b = before[x.id]; return b && x.calls > b[0] ? { id: x.id, query: x.query, calls: x.calls - b[0], ms: Math.max(0, x.total_ms - b[1]), rows: Math.max(0, x.rows - b[2]) } : null; })
+        .filter(Boolean).sort((a, b) => b.ms - a.ms).slice(0, 200);
       queries.items = st.map((s) => {
         const b = before[s.id];
         const d = b && s.calls >= b[0] ? { calls: s.calls - b[0], ms: s.total_ms - b[1], rows: s.rows - b[2] } : null;
@@ -142,6 +177,7 @@ export async function collect(c, prev = null) {
     archive_age_sec: info.archive_mode === 'off' || info.replica || !archiver.last_archived_time ? null : (now - new Date(archiver.last_archived_time).getTime()) / 1000,
     archive_failures: info.archive_mode === 'off' ? null : archFailed,
     xid_age_pct: (100 * Number(info.xid_age)) / 2 ** 31,
+    db_load: ash.load,
   };
 
   const byWait = {};
@@ -170,5 +206,27 @@ export async function collect(c, prev = null) {
       backups: { archiveMode: info.archive_mode, archiver: { ...archiver, archived: num(archiver.archived), failed: num(archiver.failed) } },
     },
     prev: { at: now, db, archiver: { failed: archiver.failed }, statements },
+    ash,
+    statementDeltas,
+    sampleMs,
   };
+}
+
+/**
+ * The execution plan of a query from pg_stat_statements, without running it. Its values are $1, $2…, so PostgreSQL 16+
+ * plans it generically (EXPLAIN (GENERIC_PLAN)); older versions can only plan queries without parameters.
+ * The monitoring login needs read access to the tables involved (GRANT pg_read_all_data TO hex_monitor, PostgreSQL 14+).
+ */
+export async function explain(c, query) {
+  const vnum = Number((await c.query("SELECT current_setting('server_version_num') AS v")).rows[0].v);
+  const q = String(query || '').trim().replace(/;\s*$/, '');
+  if (!/^(select|with|insert|update|delete|values|table)\b/i.test(q)) throw new Error('Only queries that read or change rows have a plan to show.');
+  const hasParams = /\$\d+/.test(q);
+  if (hasParams && vnum < 160000) throw new Error('This query has parameters ($1…). Plans for those need PostgreSQL 16 or later.');
+  await c.query('BEGIN READ ONLY');
+  try {
+    await c.query("SET LOCAL statement_timeout = '5s'");
+    const r = await c.query(`EXPLAIN (${hasParams ? 'GENERIC_PLAN, ' : ''}FORMAT JSON, COSTS, VERBOSE) ${q}`);
+    return r.rows[0]['QUERY PLAN'][0];
+  } finally { await c.query('ROLLBACK').catch(() => {}); }
 }

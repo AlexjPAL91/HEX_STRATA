@@ -8,6 +8,7 @@ import { registerJob, runJob, purgeJobRuns } from './core/jobs.js';
 import { snapshotStats } from './modules/strata/catalog.js';
 import { bootstrap } from './bootstrap.js';
 import { tick as monitorTick, cleanUp as monitorCleanUp } from './monitor/index.js';
+import { learnBaselines } from './monitor/insights.js';
 
 const app = await buildApp();
 await migrate((m) => app.log.info(m));
@@ -22,6 +23,7 @@ if (config.schedulerEnabled) {
   await registerJob('Database statistics', 'Records every table’s rows, writes and size for Hex’s growth figures', 'Daily, first check after midnight', 86400);
   await registerJob('Job history clean-up', 'Removes job history older than 30 days', 'Daily', 86400);
   await registerJob('Database monitoring', 'Checks each monitored database when its interval is up, and opens or closes incidents', 'Every 15 s', 15);
+  await registerJob('Learning what is normal', 'Works out each monitored database’s normal range per metric and hour of the week, for anomaly alerts and chart bands', 'Hourly', 3600);
   await registerJob('Monitoring clean-up', 'Removes monitoring readings past the retention period', 'Daily', 86400);
   let lastDay = null;
   const daily = async () => {
@@ -32,10 +34,13 @@ if (config.schedulerEnabled) {
     await runJob('Job history clean-up', purgeJobRuns);
     await runJob('Monitoring clean-up', monitorCleanUp);
   };
+  let lastHour = null;
+  const hourly = async () => { const h = new Date().toISOString().slice(0, 13); if (h === lastHour) return; lastHour = h; await runJob('Learning what is normal', async () => `${await learnBaselines()} baselines updated`); };
   const beat = async () => {
     await runJob('Report scheduler', async () => { const r = await tick(app.log); return Array.isArray(r) ? r.length : r; });
     await runJob('Automation date checks', tickAutomations);
     await daily();
+    await hourly();
   };
   // monitoring runs on its own faster beat; only failures go into the job history
   monTimer = setInterval(() => runJob('Database monitoring', () => monitorTick(), { history: false }).catch((e) => app.log.error({ err: e }, 'monitoring failed')), 15000);

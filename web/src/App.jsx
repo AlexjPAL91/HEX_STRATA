@@ -10,6 +10,7 @@ import { FormFill } from './pages/Forms.jsx';
 import { Login, SetPassword } from './pages/Auth.jsx';
 import { LookProvider, useLook, withDefaults, applyTheme, BrandMark } from './look.js';
 import { workspacesFor, workspaceOf, AlertsProvider, WorkspaceTabs } from './workspaces.jsx';
+import { DexButton } from './dex.jsx';
 
 export const Session = createContext(null);
 export const useSession = () => useContext(Session);
@@ -81,6 +82,7 @@ function TopNav({ list, ws }) {
         <span className="brand-text"><span className="brand-name">{look.brand.name}</span>{look.brand.tagline && <span className="brand-tag">{look.brand.tagline}</span>}</span>
       </Link>
       <WorkspaceTabs list={list} current={ws} />
+      <div className="hdr-dex"><DexButton /></div>
       <div className="hdr-tools">
         <form className="hdr-search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/hex/db?q=${encodeURIComponent(q.trim())}`); }}>
           <Icon name="search" size={16} /><input aria-label="Find a database" placeholder="Find a database…" value={q} onChange={(e) => setQ(e.target.value)} />

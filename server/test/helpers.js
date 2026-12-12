@@ -2,6 +2,9 @@
 import pg from 'pg';
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgres://postgres@localhost/strata_test?host=/tmp';
 process.env.SCHEDULER_ENABLED = 'false';
+// sample database load quickly in tests (the real default is 5 samples a second apart)
+process.env.HEX_ASH_SAMPLES ||= '3';
+process.env.HEX_ASH_SPACING_MS ||= '30';
 process.env.STORAGE_DIR = '/tmp/strata-test-storage';
 process.env.SMTP_HOST = '';
 

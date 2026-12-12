@@ -7,8 +7,10 @@ import { parse, forbidden, notFound, badRequest } from '../lib/errors.js';
 import { accessFor } from '../lib/access.js';
 import { logActivity } from '../lib/activity.js';
 import { seal, open, monitorKey } from './secrets.js';
+import { touchProblem } from './insights.js';
 import { COLLECTORS, ENGINES, METRICS, poll, probe, settings, fmt, fmtDur } from './index.js';
 import { CHANNELS } from './channels.js';
+import insightRoutes, { bandsFor } from './insights-routes.js';
 
 const role = async (req) => (req.user.is_admin ? 'dba' : (await accessFor(req.user)).hex || null);
 const need = (roles, msg) => async (req) => {
@@ -22,7 +24,7 @@ const analyst = need(['analyst', 'dba'], 'Sessions, locks and query text are for
 const dba = need(['dba'], 'This needs the DBA role in Hex.');
 
 const RANGES = { '1h': [3600, 60], '6h': [6 * 3600, 300], '24h': [86400, 900], '7d': [7 * 86400, 3600], '14d': [14 * 86400, 7200] };
-const KEY = ['response_ms', 'connections', 'connections_pct', 'tps', 'cache_hit_pct', 'db_size_bytes', 'replication_lag_sec', 'active_sessions', 'blocked_sessions', 'longest_query_sec'];
+const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 'cache_hit_pct', 'db_size_bytes', 'replication_lag_sec', 'active_sessions', 'blocked_sessions', 'longest_query_sec'];
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
   hasPassword: !!t.secret, interval: t.interval_sec, enabled: t.enabled, state: t.state, lastPoll: t.last_poll, lastOk: t.last_ok, lastError: t.last_error, took: t.took_ms,
@@ -69,7 +71,8 @@ async function series(id, metrics, range) {
     FROM mon_points WHERE target_id = $1 AND metric = ANY($2) AND at > now() - make_interval(secs => $4) GROUP BY 1, 2 ORDER BY 2`, [id, metrics, step, span]);
   const out = Object.fromEntries(metrics.map((m) => [m, []]));
   for (const r of rows) out[r.metric].push([r.t, r.v]);
-  return { range, step, from: new Date(Date.now() - span * 1000), to: new Date(), agg: Object.fromEntries(metrics.map((m) => [m, agg(m)])), series: out };
+  const to = Date.now(), from = to - span * 1000;
+  return { range, step, from: new Date(from), to: new Date(to), agg: Object.fromEntries(metrics.map((m) => [m, agg(m)])), series: out, bands: await bandsFor(id, metrics, from, to, step) };
 }
 
 async function incidentRows(where, params, limit = 200) {
@@ -80,9 +83,10 @@ async function incidentRows(where, params, limit = 200) {
 }
 const shapeIncident = (i) => ({ id: i.id, title: i.title, target: { id: i.target_id, name: i.target, engine: i.engine }, metric: i.metric, metricName: METRICS[i.metric]?.name || i.metric,
   severity: i.severity, status: i.status, value: i.value, valueText: fmt(i.metric, i.value), peak: i.peak, peakText: fmt(i.metric, i.peak), threshold: i.threshold,
-  rule: i.rule_id ? { id: i.rule_id, op: i.op, threshold: i.threshold, text: `${i.op} ${fmt(i.metric, i.threshold)}${i.for_sec ? ` for ${fmtDur(i.for_sec)}` : ''}`, note: i.rule_note } : null,
+  rule: i.rule_id ? { id: i.rule_id, op: i.op, threshold: i.threshold, text: i.kind === 'baseline' ? `${i.op === '<' ? 'below' : 'above'} normal${i.for_sec ? ` for ${fmtDur(i.for_sec)}` : ''}` : `${i.op} ${fmt(i.metric, i.threshold)}${i.for_sec ? ` for ${fmtDur(i.for_sec)}` : ''}`, note: i.rule_note } : null,
   openedAt: i.opened_at, lastSeen: i.last_seen, ack: i.ack_at ? { at: i.ack_at, by: i.ack_name } : null, assigned: i.assigned_to ? { id: i.assigned_to, name: i.assigned_name } : null,
-  resolved: i.resolved_at ? { at: i.resolved_at, by: i.resolved_name || null, auto: !i.resolved_by } : null });
+  resolved: i.resolved_at ? { at: i.resolved_at, by: i.resolved_name || null, auto: !i.resolved_by } : null,
+  problemId: i.problem_id || null, kind: i.kind || 'threshold', normal: i.normal || null, normalText: i.normal ? `${fmt(i.metric, i.normal.lo)} to ${fmt(i.metric, i.normal.hi)}` : null, evidence: i.evidence || null });
 
 const targetBody = z.object({
   name: z.string().trim().min(1).max(120),
@@ -109,9 +113,12 @@ const ruleBody = z.object({
   engine: z.string().max(40).nullable().optional(),
   enabled: z.boolean().default(true),
   note: z.string().max(500).default(''),
+  kind: z.enum(['threshold', 'baseline']).default('threshold'),
+  sensitivity: z.coerce.number().min(1).max(10).default(3),
 });
 const shapeRule = (r) => ({ id: r.id, name: r.name, metric: r.metric, metricName: METRICS[r.metric]?.name || r.metric, op: r.op, threshold: r.threshold, thresholdText: fmt(r.metric, r.threshold),
-  forSec: r.for_sec, severity: r.severity, targetId: r.target_id, target: r.target || null, engine: r.engine, enabled: r.enabled, note: r.note, live: r.live || 0 });
+  forSec: r.for_sec, severity: r.severity, targetId: r.target_id, target: r.target || null, engine: r.engine, enabled: r.enabled, note: r.note, live: r.live || 0,
+  kind: r.kind || 'threshold', sensitivity: r.sensitivity ?? 3 });
 
 export default async function monitorRoutes(app) {
   app.get('/api/monitor/meta', { preHandler: member }, async (req) => {
@@ -225,9 +232,9 @@ export default async function monitorRoutes(app) {
 
   const saveRule = async (req, id) => {
     const b = parse(ruleBody, req.body);
-    const v = [b.name, b.metric, b.op, b.threshold, b.forSec, b.severity, b.targetId || null, b.engine || null, b.enabled, b.note];
-    const r = id ? await one(`UPDATE mon_rules SET name = $2, metric = $3, op = $4, threshold = $5, for_sec = $6, severity = $7, target_id = $8, engine = $9, enabled = $10, note = $11 WHERE id = $1 RETURNING *`, [id, ...v])
-      : await one(`INSERT INTO mon_rules (name, metric, op, threshold, for_sec, severity, target_id, engine, enabled, note, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`, [...v, req.user.id]);
+    const v = [b.name, b.metric, b.op, b.threshold, b.forSec, b.severity, b.targetId || null, b.engine || null, b.enabled, b.note, b.kind, b.sensitivity];
+    const r = id ? await one(`UPDATE mon_rules SET name = $2, metric = $3, op = $4, threshold = $5, for_sec = $6, severity = $7, target_id = $8, engine = $9, enabled = $10, note = $11, kind = $12, sensitivity = $13 WHERE id = $1 RETURNING *`, [id, ...v])
+      : await one(`INSERT INTO mon_rules (name, metric, op, threshold, for_sec, severity, target_id, engine, enabled, note, kind, sensitivity, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`, [...v, req.user.id]);
     if (!r) throw notFound();
     await q('DELETE FROM mon_rule_state WHERE rule_id = $1', [r.id]); // start timing afresh under the new terms
     await logActivity(req, 'Hex', id ? 'Changed an alert rule' : 'Added an alert rule', r.name, { metric: r.metric, op: r.op, threshold: r.threshold });
@@ -290,6 +297,7 @@ export default async function monitorRoutes(app) {
     // if the problem is still there, the rule opens a new incident once its time has passed again
     if (i.rule_id) await q('DELETE FROM mon_rule_state WHERE rule_id = $1 AND target_id = $2', [i.rule_id, i.target_id]);
     await event(i.id, req, 'resolved', note);
+    await touchProblem(i.id);
     await logActivity(req, 'Hex', 'Resolved an incident', i.title);
     return { ok: true };
   });
@@ -309,6 +317,8 @@ export default async function monitorRoutes(app) {
     if (u && u.id !== req.user.id) await q("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, 'Hex', 'assigned', $2, $3, $4)", [u.id, `${req.user.name} assigned you an incident`, i.title, `/hex/incidents/${i.id}`]);
     return { ok: true };
   });
+
+  await insightRoutes(app, { member, analyst, dba });
 
   app.put('/api/monitor/settings', { preHandler: dba }, async (req) => {
     if (!req.user.is_admin) throw forbidden('Only admins can change how long Hex keeps its readings.');

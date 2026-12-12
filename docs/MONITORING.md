@@ -19,6 +19,26 @@ Hex connects to each monitored database with a read-only login, checks it on its
 
 Monitored databases linked to a row in **Databases** colour the estate map on Bedrock with their live status. A database's live status replaces its recorded status on the map when the live status is worse. The map's details panel has a **Live monitor** button.
 
+## Insights
+- **Database load** (on each database's Overview): every check samples the active sessions 5 times, a second apart, and charts the average number busy at once, stacked by what they wait on (CPU, IO, Lock, LWLock, IPC, Client, Other). Analysts and DBAs can drag across the chart to list the queries, users and apps behind the load in that window. The `db_load` metric has its own rules and band. The pauses between samples are not counted in response time.
+- **Learned baselines:** every hour, Hex works out what is normal for each database and metric by hour of the week (4 weeks of history). Until an hour has 20 readings, it falls back to the last 7 days as a whole, once that has 30 readings. Charts shade the normal band and mark readings outside it with red dots.
+  - Rules can compare against normal instead of a fixed value: **Compare with › What's normal (learned)**. Choose high or low, a sensitivity of 2, 3 or 4 standard deviations, and a floor so tiny values never alert.
+  - Five starter rules use this: unusual load, unusually slow, unusual connections, throughput dropped, and unusual rollbacks. Anomaly rules wait until Hex has learned the database's normal.
+- **Problems** (Monitoring › Problems): an incident that opens within 30 minutes of a live problem's last activity on the same database joins that problem.
+  - **Root cause:** Hex picks as the likely root cause the incident that nothing else in the problem can explain, using a cause-and-effect map in `monitor/insights.js` (for example, blocked sessions can cause long queries, load, connection pile-ups and slow responses). If several qualify, it picks the earliest.
+  - **Evidence:** each incident keeps what Hex saw when it opened. For blocking, that's the session holding the lock, with its user, app, query and how long its transaction has been open. For long queries, the session and query. For connections, which apps they come from. For load, the busiest work and waits.
+  - **The problem page** shows the root cause card, a "How it spread" graph, a timeline, the database load during the problem, and each metric's chart. A problem closes when all its incidents have cleared; a DBA can also resolve it.
+- **Topology** (Monitoring › Topology): applications on the left (from the sessions' application names), monitored databases as hexagons in the middle, and replicas and pipelines on the right.
+  - Hexagons are coloured by live health and sized by load. Connection lines are as thick as the number of connections, animated while sessions are running, and red where sessions are waiting on locks.
+  - Replication links show their lag. Select anything to highlight what it's connected to.
+- **Query intelligence** (each database's Queries tab, analysts and DBAs): each check records every query's calls, time and rows in 5-minute buckets.
+  - The tab lists the last 24 hours with each query's share of time, an hourly trend of time per call, and a flag when a query is at least 2× slower per call than in the 7 days before (20+ calls each side, and at least 5 ms slower). New queries are marked.
+  - Open a query for its history charts and execution plan. Hex asks PostgreSQL for the plan without running the query: `EXPLAIN (GENERIC_PLAN)` on PostgreSQL 16+ for queries with $1 parameters, or plain `EXPLAIN` otherwise.
+  - Plans need the monitoring login to read the tables: `GRANT pg_read_all_data TO hex_monitor;` (PostgreSQL 14+). Without it, Hex says so.
+
+## Dex
+The silver hexagon in the top bar is the home of **Dex**, Hex's AI agent. Today it opens a panel saying Dex is coming. The mark is in `web/src/dex.jsx` (`DexMark`), redrawn from the supplied artwork in `docs/brand/dex-mark.png`.
+
 ## Who can do what
 | | Viewer | Analyst | DBA / admin |
 |---|---|---|---|
@@ -61,6 +81,8 @@ Today, opened critical and warning incidents, and cleared critical incidents, go
 - `server/src/monitor/routes.js`: `/api/monitor/*`.
 - `server/src/monitor/secrets.js`: password encryption.
 - `server/src/monitor/channels.js`: where incident news goes.
+- `server/src/monitor/insights.js` (baselines, evidence, problems and root cause) and `insights-routes.js` (load, queries and plans, problems, topology).
 - `server/src/modules/generated/hex/migrations/002_monitoring.sql`: tables and the starter rules.
-- `web/src/pages/hex/Monitor.jsx` (pages) and `charts.jsx` (line charts and sparklines).
-- Tests: `server/test/04-monitor.test.js`. The test database monitors itself through a real `hex_monitor` login.
+- `web/src/pages/hex/Monitor.jsx`, `Problems.jsx`, `Topology.jsx`, and `charts.jsx` (line charts with normal bands, the load chart, sparklines and the plan tree).
+- `server/src/modules/generated/hex/migrations/003_insights.sql`: load samples, baselines, problems, query history and the anomaly rules.
+- Tests: `server/test/04-monitor.test.js` and `05-insights.test.js`. The test database monitors itself through a real `hex_monitor` login.

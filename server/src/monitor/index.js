@@ -3,6 +3,7 @@ import { one, many, q, tx } from '../db.js';
 import { open } from './secrets.js';
 import * as postgres from './collectors/postgres.js';
 import { announce } from './channels.js';
+import { baselinesOf, normalAt, evidenceFor, attachToProblem, touchProblem } from './insights.js';
 
 /** Collectors by engine. SQL Server, Oracle, MySQL, MongoDB and Snowflake come in later waves. */
 export const COLLECTORS = { postgres };
@@ -22,6 +23,7 @@ export const METRICS = {
   connections: { name: 'Connections', unit: 'n', group: 'Health', about: 'Client connections to this database.' },
   server_connections: { name: 'Connections to the server', unit: 'n', group: 'Health', about: 'Client connections to every database on the server.' },
   connections_pct: { name: 'Connections used', unit: 'pct', group: 'Health', about: 'Client connections to the whole server as a share of max_connections.' },
+  db_load: { name: 'Database load', unit: 'aas', group: 'Queries', about: 'Average number of sessions busy at once (running or waiting). Above the number of CPU cores means work is queuing.' },
   active_sessions: { name: 'Active sessions', unit: 'n', group: 'Queries', about: 'Sessions running a query right now.' },
   idle_in_tx: { name: 'Idle in transaction', unit: 'n', group: 'Queries', about: 'Sessions holding a transaction open while doing nothing.' },
   idle_in_tx_sec: { name: 'Longest idle transaction', unit: 's', group: 'Queries', about: 'The longest a session has sat idle inside a transaction.' },
@@ -88,7 +90,7 @@ export async function poll(id) {
 
 /** Save one poll's results (from Hex itself or, later, from an agent) and evaluate the rules. */
 export async function record(t, at, took, res, error) {
-  const metrics = error ? { up: 0 } : { ...res.metrics, response_ms: took };
+  const metrics = error ? { up: 0 } : { ...res.metrics, response_ms: Math.max(0, took - (res.sampleMs || 0)) };
   await tx(async (c) => {
     const keys = Object.keys(metrics).filter((k) => metrics[k] !== null && metrics[k] !== undefined && Number.isFinite(Number(metrics[k])));
     if (keys.length) await c.q(`INSERT INTO mon_points (target_id, metric, at, value) SELECT $1, m, $2, v FROM unnest($3::text[], $4::float8[]) AS x(m, v)
@@ -97,33 +99,55 @@ export async function record(t, at, took, res, error) {
       for (const [kind, data] of Object.entries(res.snapshots)) await c.q(`INSERT INTO mon_snapshots (target_id, kind, at, data) VALUES ($1, $2, $3, $4)
         ON CONFLICT (target_id, kind) DO UPDATE SET at = $3, data = $4`, [t.id, kind, at, JSON.stringify(data)]);
       await c.q(`INSERT INTO mon_snapshots (target_id, kind, at, prev) VALUES ($1, 'counters', $2, $3) ON CONFLICT (target_id, kind) DO UPDATE SET at = $2, prev = $3`, [t.id, at, JSON.stringify(res.prev)]);
+      if (res.ash) await c.q('INSERT INTO mon_ash (target_id, at, samples, load, waits, top) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING',
+        [t.id, at, res.ash.samples, res.ash.load, JSON.stringify(res.ash.waits), JSON.stringify(res.ash.top)]);
+      // query history in 5-minute buckets
+      const d = res.statementDeltas || [];
+      if (d.length) {
+        await c.q(`INSERT INTO mon_queries (target_id, queryid, query, first_seen, last_seen) SELECT $1, id, qt, $2, $2 FROM unnest($3::text[], $4::text[]) AS x(id, qt)
+          ON CONFLICT (target_id, queryid) DO UPDATE SET last_seen = $2, query = EXCLUDED.query`, [t.id, at, d.map((x) => x.id), d.map((x) => x.query)]);
+        await c.q(`INSERT INTO mon_query_stats (target_id, queryid, bucket, calls, total_ms, rows)
+          SELECT $1, id, date_bin('5 minutes', $2::timestamptz, TIMESTAMPTZ '2000-01-01'), ca, ms, ro FROM unnest($3::text[], $4::bigint[], $5::float8[], $6::bigint[]) AS x(id, ca, ms, ro)
+          ON CONFLICT (target_id, queryid, bucket) DO UPDATE SET calls = mon_query_stats.calls + EXCLUDED.calls, total_ms = mon_query_stats.total_ms + EXCLUDED.total_ms, rows = mon_query_stats.rows + EXCLUDED.rows`,
+          [t.id, at, d.map((x) => x.id), d.map((x) => x.calls), d.map((x) => x.ms), d.map((x) => x.rows)]);
+      }
     }
     await c.q(`UPDATE mon_targets SET last_poll = $2, took_ms = $3, state = $4, last_error = $5, last_ok = CASE WHEN $5::text IS NULL THEN $2 ELSE last_ok END WHERE id = $1`,
       [t.id, at, took, error ? 'down' : 'up', error]);
   });
-  await evaluate(t, metrics, at, error);
+  await evaluate(t, metrics, at, error, res);
 }
 
 /** Check every rule that applies to this target against the numbers just collected. */
-export async function evaluate(t, metrics, at = new Date(), error = null) {
+export async function evaluate(t, metrics, at = new Date(), error = null, res = null) {
   const rules = await many('SELECT * FROM mon_rules WHERE enabled AND (target_id IS NULL OR target_id = $1) AND (engine IS NULL OR engine = $2)', [t.id, t.engine]);
   const out = { opened: [], resolved: [] };
+  const bl = rules.some((r) => r.kind === 'baseline') ? await baselinesOf(t.id) : null;
   for (const r of rules) {
     const v = metrics[r.metric];
     if (v === null || v === undefined) continue; // no reading (e.g. the database is down, or the metric doesn’t apply): leave things as they are
+    // an anomaly rule compares with what is normal for this hour of the week; until Hex has learned that, it waits
+    let normal = null;
+    if (r.kind === 'baseline') { normal = normalAt(bl, r.metric, at, r.sensitivity); if (!normal) continue; }
     const live = await one("SELECT * FROM mon_incidents WHERE rule_id = $1 AND target_id = $2 AND status <> 'resolved'", [r.id, t.id]);
-    if (cmp[r.op](Number(v), r.threshold)) {
+    const breach = normal ? (r.op.startsWith('>') ? Number(v) > normal.hi && Number(v) > r.threshold : Number(v) < normal.lo) : cmp[r.op](Number(v), r.threshold);
+    if (breach) {
       const st = await one(`INSERT INTO mon_rule_state (rule_id, target_id, since) VALUES ($1, $2, $3) ON CONFLICT (rule_id, target_id) DO UPDATE SET since = mon_rule_state.since RETURNING since`, [r.id, t.id, at]);
       const lasted = (at - new Date(st.since)) / 1000;
       if (live) {
         const worse = r.op.startsWith('>') ? Math.max(live.peak ?? v, v) : Math.min(live.peak ?? v, v);
         await q('UPDATE mon_incidents SET value = $2, peak = $3, last_seen = $4 WHERE id = $1', [live.id, v, worse, at]);
+        await touchProblem(live.id);
       } else if (lasted >= r.for_sec) {
         const title = r.metric === 'up' ? `${t.name} is down` : `${r.name} on ${t.name}`;
-        const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen)
-          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9) ON CONFLICT DO NOTHING RETURNING *`, [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, at]);
+        const evidence = evidenceFor(r.metric, res, error);
+        const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen, kind, normal, evidence)
+          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9, $10, $11, $12) ON CONFLICT DO NOTHING RETURNING *`,
+          [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, at, r.kind, normal ? JSON.stringify({ lo: normal.lo, hi: normal.hi, mean: normal.mean }) : null, evidence ? JSON.stringify(evidence) : null]);
         if (inc) {
-          await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'opened', $3)", [inc.id, at, describe(r, v, error) + (lasted >= 60 ? ` It had been over the limit for ${fmtDur(Math.round(lasted))}.` : '')]);
+          const what = normal ? `${METRICS[r.metric]?.name || r.metric} is ${fmt(r.metric, v)}; normal at this time is ${fmt(r.metric, normal.lo)} to ${fmt(r.metric, normal.hi)}.` : describe(r, v, error);
+          await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'opened', $3)", [inc.id, at, what + (lasted >= 60 ? ` It had been ${normal ? 'unusual' : 'over the limit'} for ${fmtDur(Math.round(lasted))}.` : '') + (evidence?.text ? ` ${evidence.text}` : '')]);
+          await attachToProblem(inc, at);
           out.opened.push(inc);
           await announce('opened', inc, t, r).catch(() => {});
         }
@@ -133,6 +157,7 @@ export async function evaluate(t, metrics, at = new Date(), error = null) {
       if (live) {
         await q("UPDATE mon_incidents SET status = 'resolved', resolved_at = $2, value = $3 WHERE id = $1", [live.id, at, v]);
         await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'cleared', $3)", [live.id, at, `Back to normal: ${fmt(r.metric, v)}.`]);
+        await touchProblem(live.id);
         out.resolved.push(live);
         await announce('cleared', live, t, r).catch(() => {});
       }
@@ -150,6 +175,7 @@ export function fmt(metric, v) {
   if (u === 'ms') return `${Math.round(n).toLocaleString('en-US')} ms`;
   if (u === 's') return n >= 3600 ? `${(n / 3600).toFixed(1)} h` : n >= 120 ? `${Math.round(n / 60)} min` : `${Math.round(n)} s`;
   if (u === 'bytes' || u === 'bytes_rate') { const k = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0, x = n; while (x >= 1024 && i < 4) { x /= 1024; i++; } return `${x.toFixed(x < 10 && i ? 1 : 0)} ${k[i]}${u === 'bytes_rate' ? '/s' : ''}`; }
+  if (u === 'aas') return n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US');
   if (u === 'rate') return `${n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US')}/s`;
   return Math.round(n).toLocaleString('en-US');
 }
@@ -175,6 +201,9 @@ export async function tick({ concurrency = 4 } = {}) {
 export async function cleanUp() {
   const { retentionDays } = await settings();
   const a = await one(`WITH d AS (DELETE FROM mon_points WHERE at < now() - make_interval(days => $1) RETURNING 1) SELECT count(*)::int AS n FROM d`, [retentionDays]);
+  await q('DELETE FROM mon_ash WHERE at < now() - make_interval(days => $1)', [retentionDays]);
+  await q('DELETE FROM mon_query_stats WHERE bucket < now() - make_interval(days => $1)', [Math.max(retentionDays, 8)]);
+  await q("DELETE FROM mon_problems WHERE status = 'resolved' AND resolved_at < now() - interval '365 days'");
   const b = await one(`WITH d AS (DELETE FROM mon_incidents WHERE status = 'resolved' AND resolved_at < now() - interval '365 days' RETURNING 1) SELECT count(*)::int AS n FROM d`);
   return `Removed ${a.n.toLocaleString('en-US')} readings and ${b.n} old incidents`;
 }

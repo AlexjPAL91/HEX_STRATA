@@ -25,7 +25,7 @@ after(async () => { await app.close(); await db.pool.end(); });
 let tid;
 test('monitoring pages are in the menu; only DBAs add databases', async () => {
   const me = (await diego.call('GET', '/api/me')).json, h = me.areas.find((a) => a.id === 'hex');
-  assert.deepEqual(h.nav[1], ['MONITORING', [['monitor', 'Live monitoring'], ['incidents', 'Incidents'], ['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases']]]);
+  assert.deepEqual(h.nav[1], ['MONITORING', [['monitor', 'Live monitoring'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['topology', 'Topology'], ['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases']]]);
   const m = (await diego.call('GET', '/api/monitor/meta')).json;
   assert.ok(m.engines.find((e) => e.id === 'postgres').ready);
   assert.equal(m.keySource, undefined, 'only admins see where the key comes from');
