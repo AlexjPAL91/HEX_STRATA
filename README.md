@@ -9,7 +9,11 @@ Built from Axis's Hex module (Node 22, Fastify 5, PostgreSQL 16, React 18 with V
 PostgreSQL is monitored today; SQL Server, Oracle, MySQL, MongoDB and Snowflake, and an agent for databases Hex can’t reach directly, come next. See [docs/MONITORING.md](docs/MONITORING.md).
 
 ## Getting around
-Hex is split into **workspaces**: Estate (home: Bedrock), Monitoring, Governance, Hex database and Admin. Pick one from the **Workspace** picker at the top of the sidebar, or from the tabs along the top of every page. The sidebar lists the chosen workspace's pages. Each tab and each entry in the picker shows that workspace's alert level with an icon, a colour and a count: red for needs action, amber for needs a look, green for all clear. They refresh every 30 seconds. Viewers don't see Hex database (its pages are for analysts and DBAs), and only admins see Admin.
+All the navigation runs across the top, with no sidebar.
+- **Top bar:** the Hex logo (back to Bedrock, the home page), a tab for each **workspace** (Estate, Monitoring, Governance, Hex database, Admin), search, notifications and your menu (Preferences, Sign out).
+- **Second row:** the pages of the current workspace.
+- **Alert levels:** each workspace tab shows its level with an icon, a colour and a count. Red is needs action, amber is needs a look, green is all clear and grey is not set up. A coloured bar runs along the top of each tab. They refresh every 30 seconds and on every page change.
+- **Who sees what:** viewers don't see Hex database (its pages are for analysts and DBAs), and only admins see Admin.
 
 ## What's in it
 - **Bedrock**: the home page. An estate map of every database in **Databases**, grouped by where it runs, coloured by status and sized by size, with pipelines between them, a details panel (backups, pipelines in and out, tables) and a comparison table. It grows as databases are added. Below it: figure tiles, what needs attention, where things stand, open work by place and the latest records.

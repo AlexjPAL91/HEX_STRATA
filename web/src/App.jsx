@@ -9,7 +9,7 @@ import { Icon, iconFor, areaLook } from './components/icons.jsx';
 import { FormFill } from './pages/Forms.jsx';
 import { Login, SetPassword } from './pages/Auth.jsx';
 import { LookProvider, useLook, withDefaults, applyTheme, BrandMark } from './look.js';
-import { workspacesFor, workspaceOf, youGroup, AlertsProvider, WorkspaceTabs, StatusChip, useAlerts } from './workspaces.jsx';
+import { workspacesFor, workspaceOf, AlertsProvider, WorkspaceTabs } from './workspaces.jsx';
 
 export const Session = createContext(null);
 export const useSession = () => useContext(Session);
@@ -35,7 +35,6 @@ export default function App() {
 
 function Shell() {
   const me = useSession();
-  const [menu, setMenu] = useState(true);
   const loc = useLocation();
   const start = useMemo(() => {
     const s = me.landing?.start;
@@ -46,90 +45,76 @@ function Shell() {
   const ws = workspaceOf(list, loc.pathname);
   return (
     <AlertsProvider>
-    <div className="shell">
+    <div className="shell shell-top">
       {DEMO && <div className="demo-banner" role="note"><strong>Hex demo</strong> · sample database estate, signed in as Alex Jackson (admin). Look around freely; Admin › Appearance and statuses can be changed and reset when you reload. Saving, importing and downloads work in the deployed app.</div>}
-      <Sidebar hidden={!menu} list={list} ws={ws} />
-      <div className="content">
-        <div className="top-stack">
-          <TopBar onMenu={() => setMenu(!menu)} />
-          <WorkspaceTabs list={list} current={ws} />
-        </div>
-        <main className="page" key={loc.pathname}>
-          <Routes>
-            <Route path="/" element={<Navigate to={start} replace />} />
-            <Route path="/:area" element={<AreaHome />} />
-            <Route path="/forms/:dataset" element={<FormFill />} />
-            <Route path="/:area/:page" element={<PageView />} />
-            <Route path="/:area/:page/:rowId" element={<PageView record />} />
-          </Routes>
-        </main>
-      </div>
+      <header className="hdr-stack">
+        <TopNav list={list} ws={ws} />
+        <SubNav ws={ws} />
+      </header>
+      <main className="page" key={loc.pathname}>
+        <Routes>
+          <Route path="/" element={<Navigate to={start} replace />} />
+          <Route path="/:area" element={<AreaHome />} />
+          <Route path="/forms/:dataset" element={<FormFill />} />
+          <Route path="/:area/:page" element={<PageView />} />
+          <Route path="/:area/:page/:rowId" element={<PageView record />} />
+        </Routes>
+      </main>
     </div>
     </AlertsProvider>
   );
 }
 
-function Sidebar({ hidden, list, ws }) {
+/** The top bar: brand, a tab per workspace (with its alert level), search, notifications and the person’s menu. */
+function TopNav({ list, ws }) {
   const me = useSession();
   const { look } = useLook();
-  const { alerts } = useAlerts();
-  const [open, setOpen] = useState(false);
-  const you = youGroup(me);
-  const area = me.areas.find((a) => a.id === ws.area);
-  const link = (areaId, [id, name]) => <NavLink key={id} to={`/${areaId}/${id}`} className={({ isActive }) => (isActive ? 'active' : '')}><Icon name={areaId === 'hex' && id === area?.landing ? 'home' : iconFor(name, id)} size={17} /><span className="nav-label">{name}</span>{id === 'notifications' && me.unread > 0 && <span className="count">{me.unread}</span>}</NavLink>;
+  const nav = useNavigate();
+  const [q, setQ] = useState(''), [menu, setMenu] = useState(false);
+  const initials = me.user.name.split(' ').map((x) => x[0]).join('').slice(0, 2);
+  const out = async () => { if (DEMO) { window.alert('Signing out isn’t part of the demo.'); return; } await api.post('/api/auth/logout'); window.location.href = '/login'; };
+  useEffect(() => { if (!menu) return; const close = (e) => { if (!e.target.closest('.hdr-me')) setMenu(false); }; document.addEventListener('click', close); return () => document.removeEventListener('click', close); }, [menu]);
   return (
-    <aside className={`sidebar ${hidden ? 'hidden' : ''}`}>
-      <Link to="/" className="brand" aria-label={`${look.brand.name} home`}>
-        <BrandMark look={look} size={32} />
+    <div className="hdr">
+      <Link to="/" className="hdr-brand" aria-label={`${look.brand.name} home`}>
+        <BrandMark look={look} size={30} />
         <span className="brand-text"><span className="brand-name">{look.brand.name}</span>{look.brand.tagline && <span className="brand-tag">{look.brand.tagline}</span>}</span>
       </Link>
-      <div className="selector">
-        <button type="button" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}>
-          <span className="grid-icon" aria-hidden="true"><Icon name={ws.icon} size={17} /></span>
-          <span style={{ flex: 1, minWidth: 0 }}><small>WORKSPACE</small><strong>{ws.name}</strong></span>
-          <StatusChip s={alerts?.[ws.id]} compact /><Icon name={open ? 'down' : 'chevron'} size={16} />
-        </button>
-        {open && (
-          <div className="selector-menu" onClick={() => setOpen(false)}>
-            {list.map((w) => <Link key={w.id} to={w.home} aria-current={w.id === ws.id}>
-              <span className="code-badge ws-badge" aria-hidden="true"><Icon name={w.icon} size={15} /></span>
-              <span style={{ flex: 1, minWidth: 0 }}><strong>{w.name}</strong><br /><span className="muted">{alerts?.[w.id]?.text || w.blurb}</span></span>
-              <StatusChip s={alerts?.[w.id]} compact /></Link>)}
-          </div>
-        )}
+      <WorkspaceTabs list={list} current={ws} />
+      <div className="hdr-tools">
+        <form className="hdr-search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/hex/db?q=${encodeURIComponent(q.trim())}`); }}>
+          <Icon name="search" size={16} /><input aria-label="Find a database" placeholder="Find a database…" value={q} onChange={(e) => setQ(e.target.value)} />
+        </form>
+        <Link className="hdr-icon" to="/hex/notifications" aria-label={`Notifications${me.unread ? `, ${me.unread} unread` : ''}`}><Icon name="bell" size={19} />{me.unread > 0 && <span className="hdr-dot">{me.unread > 9 ? '9+' : me.unread}</span>}</Link>
+        <div className="hdr-me">
+          <button type="button" className="avatar" aria-haspopup="true" aria-expanded={menu} aria-label={`${me.user.name}: your menu`} onClick={() => setMenu(!menu)}>{initials}</button>
+          {menu && <div className="hdr-menu" role="menu">
+            <div className="hdr-menu-who"><strong>{me.user.name}</strong><span className="muted">{me.user.is_admin ? 'Admin' : me.user.title}</span></div>
+            <Link role="menuitem" to="/hex/prefs" onClick={() => setMenu(false)}><Icon name="user" size={16} />Preferences</Link>
+            <Link role="menuitem" to="/hex/notifications" onClick={() => setMenu(false)}><Icon name="bell" size={16} />Notifications{me.unread > 0 && <span className="count">{me.unread}</span>}</Link>
+            <button type="button" role="menuitem" onClick={out}><Icon name="logout" size={16} />Sign out</button>
+          </div>}
+        </div>
       </div>
-      <nav className="nav" aria-label={`${ws.name} pages`}>
-        {ws.groups.map(([g, items]) => (
-          <div key={g || ws.id}>
-            {g && <div className="nav-group">{g}</div>}
-            {items.map((it) => link(ws.area, it))}
-          </div>
-        ))}
-        {you && <div className="nav-you"><div className="nav-group">YOU</div>{you[1].map((it) => link('hex', it))}</div>}
-      </nav>
-    </aside>
+    </div>
   );
 }
 
-
-function TopBar({ onMenu }) {
+/** The current workspace’s pages, as a row of tabs under the top bar. */
+function SubNav({ ws }) {
   const me = useSession();
-  const nav = useNavigate();
-  const [q, setQ] = useState('');
-  const initials = me.user.name.split(' ').map((x) => x[0]).join('').slice(0, 2);
-  const out = async () => { if (DEMO) { window.alert('Signing out isn’t part of the demo.'); return; } await api.post('/api/auth/logout'); window.location.href = '/login'; };
+  const area = me.areas.find((a) => a.id === ws.area);
   return (
-    <div className="topbar">
-      <button type="button" className="icon-btn" aria-label="Show or hide the menu" onClick={onMenu}><Icon name="menu" size={18} /></button>
-      <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/hex/db?q=${encodeURIComponent(q.trim())}`); }}>
-        <Icon name="search" size={17} style={{ color: 'var(--ink3)' }} /><input aria-label="Find a database" placeholder="Find a database, platform or place…" value={q} onChange={(e) => setQ(e.target.value)} />
-      </form>
-      <div className="who">
-        <span className="name"><strong>{me.user.name}</strong><small>{me.user.is_admin ? 'Admin' : me.user.title}</small></span>
-        <Link className="avatar" to="/hex/prefs" aria-label="Your preferences">{initials}</Link>
-        <button type="button" className="icon-btn" aria-label="Sign out" onClick={out}><Icon name="logout" size={18} /></button>
-      </div>
-    </div>
+    <nav className="subnav" aria-label={`${ws.name} pages`}>
+      {ws.groups.map(([g, items], gi) => (
+        <span className="subnav-group" key={g || ws.id}>
+          {g && g.toLowerCase() !== ws.name.toLowerCase() && <span className="subnav-label">{g}</span>}
+          {items.map(([id, name]) => <NavLink key={id} to={`/${ws.area}/${id}`} className={({ isActive }) => (isActive ? 'active' : '')}>
+            <Icon name={ws.area === 'hex' && id === area?.landing ? 'home' : iconFor(name, id)} size={16} />{name}</NavLink>)}
+          {gi < ws.groups.length - 1 && <span className="subnav-sep" aria-hidden="true" />}
+        </span>
+      ))}
+    </nav>
   );
 }
 
