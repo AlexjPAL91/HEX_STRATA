@@ -1,0 +1,15 @@
+# Linux: copy the agent to /opt/hex-agent, the config to /etc/hex-agent.json, then
+#   sudo cp hex-agent.service /etc/systemd/system/ && sudo systemctl enable --now hex-agent
+[Unit]
+Description=Hex agent (Hex by Strata)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/hex-agent/src/index.js /etc/hex-agent.json
+Restart=always
+RestartSec=10
+User=hex-agent
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

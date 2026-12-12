@@ -5,10 +5,10 @@ import { one, many, q } from '../db.js';
 
 // metrics that have a meaningful "normal" (not up/down, not counters of rare events)
 export const BASELINED = ['response_ms', 'connections', 'connections_pct', 'active_sessions', 'db_load', 'tps', 'rollbacks_per_sec', 'rows_written_per_sec',
-  'rows_read_per_sec', 'cache_hit_pct', 'temp_bytes_per_sec', 'longest_query_sec', 'blocked_sessions', 'replication_lag_sec', 'idle_in_tx'];
+  'rows_read_per_sec', 'cache_hit_pct', 'temp_bytes_per_sec', 'longest_query_sec', 'blocked_sessions', 'replication_lag_sec', 'idle_in_tx', 'host_cpu_pct', 'host_mem_pct'];
 // the smallest spread a band may have, so a metric that has never moved doesn't alert on the first wobble
 const FLOOR = { response_ms: 5, connections: 1, connections_pct: 1, active_sessions: 0.5, db_load: 0.2, tps: 0.5, rollbacks_per_sec: 0.2, rows_written_per_sec: 1,
-  rows_read_per_sec: 5, cache_hit_pct: 0.5, temp_bytes_per_sec: 1024, longest_query_sec: 2, blocked_sessions: 0.5, replication_lag_sec: 2, idle_in_tx: 0.5 };
+  rows_read_per_sec: 5, cache_hit_pct: 0.5, temp_bytes_per_sec: 1024, longest_query_sec: 2, blocked_sessions: 0.5, replication_lag_sec: 2, idle_in_tx: 0.5, host_cpu_pct: 3, host_mem_pct: 2 };
 
 /** Hour of the week in UTC: 0 = Sunday 00:00 … 167 = Saturday 23:00. */
 export const howOf = (d) => { const x = new Date(d); return x.getUTCDay() * 24 + x.getUTCHours(); };

@@ -4,7 +4,8 @@
 //   orders-replica  streams from orders-prod and falls behind during each storm
 //   billing-pg      a full-table read at :35 every fourth hour (UTC) that slows everything, and one query 2.7× slower since yesterday
 //   Axis app        steady and healthy (linked to the Axis app row in Databases when there is one)
-//   inventory-pg    small and quiet
+//   inventory-pg    small and quiet, but its server's disk is over 90% full and a scanner keeps failing to sign in
+// orders-prod, orders-replica and inventory-pg are checked through sample Hex agents, so they have host readings and logs.
 // Sample targets have mode 'sample': the scheduler "checks" them by simulating, and they send no notifications.
 import { one, many, q } from '../db.js';
 import { WAIT_CLASSES } from './collectors/postgres.js';
@@ -16,6 +17,7 @@ export const PROFILES = {
   'orders-prod': {
     limitGb: 800,
     estate: { database: 'orders-prod', platform: 'PostgreSQL 16', runs: 'Orders, checkout and fulfilment', size: '640 GB', where_: 'Azure', status: 'Healthy' },
+    host: { name: 'pg-orders-01', diskGb: 1000, memGb: 128, cpus: 32, os: 'Ubuntu 22.04 (x64)' },
     role: 'primary', maxConn: 400, sizeGB: 640, growthGB: 1.8, tps: 900, read: 12, load: 3.2, resp: 9, cache: 99.6, event: 'lockstorm', replica: 'orders-replica', ip: '10.0.4.11',
     apps: [['orders-api', 60, 0.15], ['checkout-web', 34, 0.12], ['pgbouncer', 20, 0.04], ['reporting-etl', 4, 0.5], ['inventory-sync', 3, 0.2]],
     queries: [Q('op-1', 'SELECT o.* FROM orders o WHERE o.customer_id = $1 ORDER BY o.created_at DESC LIMIT $2', 'orders-api', 9000, 0.9, 20),
@@ -28,6 +30,7 @@ export const PROFILES = {
   },
   'orders-replica': {
     limitGb: 800,
+    host: { name: 'pg-orders-02', diskGb: 1000, memGb: 64, cpus: 16, os: 'Ubuntu 22.04 (x64)' },
     role: 'replica', upstream: 'orders-prod', maxConn: 200, sizeGB: 640, growthGB: 1.8, tps: 140, read: 40, load: 0.9, resp: 7, cache: 98.8, event: 'lag', ip: '10.0.4.21',
     apps: [['reporting-etl', 8, 0.6], ['bi-dashboards', 14, 0.3]],
     queries: [Q('or-1', 'SELECT date_trunc($1, created_at), count(*), sum(total) FROM orders WHERE created_at > $2 GROUP BY 1', 'bi-dashboards', 60, 85, 30),
@@ -51,6 +54,7 @@ export const PROFILES = {
   },
   'inventory-pg': {
     limitGb: 50,
+    host: { name: 'wh-db-01', diskGb: 60, otherGb: 6.6, memGb: 16, cpus: 4, os: 'Windows Server 2022 (x64)' },
     role: 'primary', maxConn: 100, sizeGB: 48, growthGB: 0.05, tps: 35, read: 8, load: 0.2, resp: 4, cache: 99.9, event: null, ip: '10.0.9.5',
     apps: [['inventory-sync', 4, 0.2], ['warehouse-scanner', 9, 0.05]],
     queries: [Q('iv-1', 'SELECT qty FROM stock WHERE sku = $1 AND location = $2', 'warehouse-scanner', 500, 0.3, 1)],
@@ -156,6 +160,16 @@ export function simulate(name, p, t, stepSec = 60) {
   };
   // the primary reports its replica's lag from the replica's own rhythm
   if (p.replica) metrics.replication_lag_sec = eventAt(PROFILES[p.replica], t) ? Math.min(240, 22 * (eventAt(PROFILES[p.replica], t).k + 1)) : 1 + 2 * n(11);
+  if (p.host) {
+    const busy = loadBase / (p.load * 1.3);
+    Object.assign(metrics, {
+      host_cpu_pct: Math.min(99, 8 + 52 * busy + 6 * n(60) + (scan ? 30 : 0) + (storm ? 6 : 0)),
+      host_mem_pct: Math.min(99, 68 + 6 * s + 3 * n(61) + (name === 'inventory-pg' ? 14 : 0)),
+      host_disk_pct: Math.min(99, 100 * (size / GB + (p.host.otherGb ?? 22)) / p.host.diskGb + 0.4 * n(62)),
+      host_load1: Math.max(0.05, load * 0.8 + 0.5 * n(63)),
+    });
+    metrics.host_disk_free_bytes = p.host.diskGb * GB * (1 - metrics.host_disk_pct / 100);
+  }
   const started = new Date(Date.now() - 9 * 86400e3 - seed * 1000);
   const version = replica || name === 'orders-prod' ? 'PostgreSQL 16.4' : name === 'billing-pg' ? 'PostgreSQL 15.8' : 'PostgreSQL 16.4';
   const items = topItems.map((d) => ({ id: d.id, query: d.query, calls: d.calls * 200, totalMs: d.ms * 200, meanMs: d.ms / d.calls, rows: d.rows * 200, hitPct: 99, recent: { calls: d.calls, ms: d.ms, meanMs: d.ms / d.calls, rows: d.rows } }));
@@ -175,10 +189,46 @@ export function simulate(name, p, t, stepSec = 60) {
     },
     ash: { samples: 5, load, waits, top: ashTop },
     statementDeltas: deltas,
+    logs: p.host ? sampleLogs(name, p, t, stepSec, ev) : [],
     sampleMs: 0,
     responseMs: p.resp * (0.85 + 0.35 * n(12)) * (storm ? 14 : scan ? 26 : 1),
   };
 }
+
+/** The log lines a sample database writes in one step: its usual errors, plus what its trouble looks like in a log. */
+function sampleLogs(name, p, t, stepSec, ev) {
+  const seed = keyOf(name) + 500, out = [];
+  // how many times something happens in this step, at `perMin` a minute on average
+  const times = (perMin, k) => { const x = perMin * stepSec / 60; return Math.floor(x) + (noise(t, seed + k) < x - Math.floor(x) ? 1 : 0); };
+  const add = (k, level, message, extra = {}) => out.push({ at: new Date(t - Math.floor(noise(t, seed + k + 90) * stepSec * 1000)), level, message, detail: '', user: '', app: '', durationMs: null, ...extra });
+  const busy = shape(t);
+  if (name === 'orders-prod') {
+    for (let i = times(0.04 * busy, 1); i-- > 0;) add(1 + i, 'ERROR', 'duplicate key value violates unique constraint "order_lines_pkey"', { detail: `DETAIL: Key (order_id, sku)=(${4810000 + Math.floor(noise(t, seed + i) * 90000)}, SKU-${1000 + i}) already exists.\nSTATEMENT: INSERT INTO order_lines (order_id, sku, qty, price) VALUES ($1, $2, $3, $4)`, user: 'checkout_app', app: 'checkout-web' });
+    for (let i = times(0.02 * busy, 2); i-- > 0;) add(20 + i, 'SLOW', 'SELECT sku, sum(qty) FROM order_lines WHERE created_at > $1 GROUP BY sku', { durationMs: 1400 + 900 * noise(t, seed + 30 + i), user: 'etl', app: 'reporting-etl' });
+    if (ev?.kind === 'lockstorm') {
+      for (let i = times(4, 3); i-- > 0;) add(40 + i, 'ERROR', 'canceling statement due to lock timeout', { detail: 'STATEMENT: UPDATE orders SET status = $1, updated_at = now() WHERE id = $2', user: 'orders_app', app: 'orders-api' });
+      add(60, 'SLOW', "UPDATE orders SET status = 'archived' WHERE created_at < $1 AND status = $2", { durationMs: (ev.k + 1) * 55000, user: 'inventory_sync', app: 'inventory-sync' });
+      if (ev.k === 2) add(61, 'WARNING', 'checkpoints are occurring too frequently (24 seconds apart)', { detail: 'HINT: Consider increasing the configuration parameter "max_wal_size".' });
+      if (ev.k === 6) add(62, 'ERROR', 'deadlock detected', { detail: 'DETAIL: Process 4242 waits for ShareLock on transaction 99120331; blocked by process 4310.\nProcess 4310 waits for ShareLock on transaction 99120318; blocked by process 4242.\nSTATEMENT: UPDATE stock SET reserved = reserved + $1 WHERE sku = $2', user: 'inventory_sync', app: 'inventory-sync' });
+    }
+  } else if (name === 'orders-replica') {
+    for (let i = times(0.03 * busy, 1); i-- > 0;) add(1 + i, 'SLOW', 'SELECT date_trunc($1, created_at), count(*), sum(total) FROM orders WHERE created_at > $2 GROUP BY 1', { durationMs: 1100 + 2000 * noise(t, seed + 10 + i), user: 'bi_reader', app: 'bi-dashboards' });
+    if (ev?.kind === 'lag') for (let i = times(0.8, 2); i-- > 0;) add(30 + i, 'ERROR', 'canceling statement due to conflict with recovery', { detail: 'DETAIL: User query might have needed to see row versions that must be removed.\nSTATEMENT: SELECT * FROM order_lines WHERE order_id = ANY($1)', user: 'etl', app: 'reporting-etl' });
+  } else if (name === 'inventory-pg') {
+    // a scanner with an expired password retries every few minutes during the warehouse day
+    for (let i = times(0.25 * busy, 1); i-- > 0;) add(1 + i, 'FATAL', 'password authentication failed for user "scanner_ro"', { detail: 'DETAIL: Connection matched pg_hba.conf line 98: "host all all 10.0.9.0/24 scram-sha-256"', user: 'scanner_ro', app: 'warehouse-scanner' });
+    for (let i = times(0.01, 2); i-- > 0;) add(20 + i, 'LOG', 'temporary file: path "base/pgsql_tmp/pgsql_tmp4120.3", size 412385280', { user: 'inventory_sync', app: 'inventory-sync' });
+  }
+  return out;
+}
+
+/** The sample agents: three online, each on the server of the database it checks, and one that stopped reporting two days ago. */
+const SAMPLE_AGENTS = [
+  { name: 'orders-db01', profile: 'orders-prod', note: 'On pg-orders-01 in the Azure East US network. Reads the PostgreSQL log.', logs: '/var/log/postgresql/postgresql-*.log' },
+  { name: 'orders-db02', profile: 'orders-replica', note: 'On the reporting replica.', logs: '/var/log/postgresql/postgresql-*.log' },
+  { name: 'warehouse-01', profile: 'inventory-pg', note: 'Warehouse network; Windows service.', logs: 'D:\\PostgreSQL\\16\\data\\log\\postgresql-*.csv', format: 'csv', version: '0.9.2' },
+  { name: 'plant-historian', profile: null, note: 'Plant floor network. Stopped reporting after the plant firewall change.', offline: true },
+];
 
 /* ---------- loading and removing ---------- */
 
@@ -224,7 +274,7 @@ export async function loadSamples(log = () => {}) {
     const now = Date.now();
     for (const [t, name, p] of targets) {
       log(`sample history for ${name}`);
-      const pts = [], ash = [], qs = new Map(), texts = new Map();
+      const pts = [], ash = [], qs = new Map(), texts = new Map(), logs = [];
       const steps = [];
       for (let x = now - 7 * 86400e3; x < now - 86400e3; x += 900e3) steps.push([x, 900]);
       for (let x = now - 86400e3; x <= now - 60e3; x += 60e3) steps.push([x, 60]);
@@ -233,6 +283,7 @@ export async function loadSamples(log = () => {}) {
         const at = new Date(x);
         for (const [m, v] of Object.entries({ ...r.metrics, response_ms: r.responseMs })) if (v !== null && v !== undefined && Number.isFinite(v)) pts.push([t.id, m, at, v]);
         ash.push([at, r.ash.load, r.ash.waits, r.ash.top]);
+        for (const l of r.logs) logs.push(l);
         const bucket = new Date(Math.floor(x / 300e3) * 300e3).toISOString();
         for (const d of r.statementDeltas) {
           texts.set(d.id, d.query);
@@ -246,6 +297,7 @@ export async function loadSamples(log = () => {}) {
         await q(`INSERT INTO mon_ash (target_id, at, samples, load, waits, top) SELECT $1, * FROM unnest($2::timestamptz[], $3::int[], $4::float8[], $5::jsonb[], $6::jsonb[]) ON CONFLICT DO NOTHING`,
           [t.id, c.map((a) => a[0]), c.map(() => 5), c.map((a) => a[1]), c.map((a) => JSON.stringify(a[2])), c.map((a) => JSON.stringify(a[3]))]);
       }
+      if (logs.length) { const { storeLogs } = await import('./agents.js'); for (let i = 0; i < logs.length; i += 2000) await storeLogs(t.id, logs.slice(i, i + 2000)); }
       await q(`INSERT INTO mon_queries (target_id, queryid, query, first_seen, last_seen) SELECT $1, id, qt, now() - interval '7 days', now() FROM unnest($2::text[], $3::text[]) AS x(id, qt) ON CONFLICT DO NOTHING`,
         [t.id, [...texts.keys()], [...texts.values()]]);
       const qv = [...qs.values()];
@@ -256,6 +308,7 @@ export async function loadSamples(log = () => {}) {
       }
     }
     await learnBaselines();
+    await sampleAgents(targets, now);
     // a few events, so the markers on the charts tell a story
     const tid = (n) => targets.find(([, name]) => name === n)?.[0].id;
     for (const [n, hoursAgo, kind, title, detail] of [['orders-prod', 50, 'deploy', 'orders-api v4.12', 'Faster checkout path; new index on orders(customer_id, created_at).'],
@@ -265,16 +318,17 @@ export async function loadSamples(log = () => {}) {
       await q("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, now() - make_interval(hours => $2), $3, $4, $5, 'sample')", [n ? tid(n) : null, hoursAgo, kind, title, detail]);
     // replay the last three days' trouble, minute by minute, so incidents and problems have a history (quietly: no notifications)
     for (const [t, name, p] of targets) {
-      if (!p.event) continue;
+      if (!p.event && !p.host) continue;
       for (let x = now - 3 * 86400e3; x <= now - 60e3; x += 60e3) {
-        const inWindow = [0, 5, 10, 14].some((back) => eventAt(p, x - back * 60e3)) || (p.replica && [0, 5, 10].some((back) => eventAt(PROFILES[p.replica], x - back * 60e3)));
+        // the last 20 minutes too, for databases with an agent, so lasting server trouble (the warehouse disk) is already open
+        const inWindow = (p.event && [0, 5, 10, 14].some((back) => eventAt(p, x - back * 60e3))) || (p.replica && [0, 5, 10].some((back) => eventAt(PROFILES[p.replica], x - back * 60e3))) || (p.host && x > now - 20 * 60e3);
         if (!inWindow) continue;
         const r = simulate(name, p, x, 60);
         await evaluate(t, { ...r.metrics, response_ms: r.responseMs }, new Date(x), null, r, { quiet: true });
       }
     }
     // the current reading, with every snapshot, so the pages are complete straight away
-    for (const [t, name, p] of targets) { const r = simulate(name, p, now, 60); await record(t, new Date(now), Math.round(r.responseMs), r, null, { quiet: true }); }
+    for (const [t, name, p] of targets) { const r = simulate(name, p, now, 60); await record(t, new Date(now), Math.round(r.responseMs), r, null, { quiet: true, live: true }); }
     await setState({ state: 'ready', at: new Date(), made });
     return { loaded: targets.length };
   } catch (e) {
@@ -283,10 +337,42 @@ export async function loadSamples(log = () => {}) {
   }
 }
 
+async function sampleAgents(targets, now) {
+  const crypto = await import('node:crypto');
+  for (const a of SAMPLE_AGENTS) {
+    if (await one('SELECT 1 FROM mon_agents WHERE name = $1', [a.name])) continue;
+    const p = a.profile && PROFILES[a.profile], t = a.profile && targets.find(([, name]) => name === a.profile)?.[0];
+    const lastSeen = a.offline ? new Date(now - 52 * 3600e3) : new Date(now);
+    const reported = a.offline ? { interval: 60, host: true, databases: [{ target: 'plant-historian', engine: 'postgres' }, { target: 'plant-mes', engine: 'postgres' }], logs: [] }
+      : { interval: 60, host: true, databases: [{ target: a.profile, engine: 'postgres' }], logs: [{ target: a.profile, path: a.logs, format: a.format || 'stderr' }] };
+    const host = p ? { cpus: p.host.cpus, memBytes: p.host.memGb * 1024 ** 3, uptimeSec: 9 * 86400 } : { cpus: 8, memBytes: 32 * 1024 ** 3, uptimeSec: 40 * 86400 };
+    const g = await one(`INSERT INTO mon_agents (name, token_hash, token_hint, sample, note, created_at, last_seen, version, hostname, os, ip, started_at, reported, host, stats)
+      VALUES ($1, $2, $3, true, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+      [a.name, 'sample-' + crypto.randomBytes(16).toString('hex'), 'demo', a.note, new Date(now - 30 * 86400e3), lastSeen, a.version || '1.0.0', p ? p.host.name : 'plant-gw-01', p ? p.host.os : 'Ubuntu 20.04 (x64)',
+        p ? p.ip : '10.20.1.4', new Date(now - 9 * 86400e3), JSON.stringify(reported), JSON.stringify(host),
+        JSON.stringify(a.offline ? { reports: 41210, hostReports: 41190, logLines: 0, errors: 12 } : { reports: 12960, hostReports: 12960, logLines: 0, errors: 0, lastAt: new Date(now) })]);
+    if (t) await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [t.id, g.id]);
+    const act = (hoursAgo, kind, message) => q('INSERT INTO mon_agent_activity (agent_id, at, kind, message, target_id) VALUES ($1, $2, $3, $4, $5)', [g.id, new Date(now - hoursAgo * 3600e3), kind, message, t?.id || null]);
+    await act(30 * 24, 'created', 'Added by Alex Jackson');
+    if (a.offline) {
+      await act(54, 'hello', 'Started: version 1.0.0 on plant-gw-01 (Ubuntu 20.04 (x64)), 0 of 2 databases recognised');
+      await act(54, 'error', '“plant-historian” isn’t a monitored database set to “through an agent” in Hex. Add it under Monitored databases with the same name.');
+      await act(54, 'error', '“plant-mes” isn’t a monitored database set to “through an agent” in Hex. Add it under Monitored databases with the same name.');
+    } else {
+      await act(9 * 24, 'hello', `Started: version ${a.version || '1.0.0'} on ${p.host.name} (${p.host.os}), 1 of 1 databases recognised`);
+      if (a.name === 'orders-db01') { await act(70, 'token', 'New token issued by Morgan Lee; the old one stopped working'); await act(69.9, 'hello', `Started: version 1.0.0 on ${p.host.name} (${p.host.os}), 1 of 1 databases recognised`); }
+      if (a.name === 'warehouse-01') await act(20, 'error', 'Couldn’t check inventory-pg: timeout expired (the warehouse VPN dropped for 4 minutes)');
+    }
+  }
+  // log lines sent so far
+  await q(`UPDATE mon_agents a SET stats = jsonb_set(a.stats, '{logLines}', to_jsonb((SELECT count(*) FROM mon_logs l JOIN mon_targets t ON t.id = l.target_id WHERE t.agent_id = a.id))) WHERE a.sample`);
+}
+
 /** Remove the sample databases, their history and the estate rows the samples added. */
 export async function removeSamples() {
   const st = await sampleState();
   const n = (await one("WITH d AS (DELETE FROM mon_targets WHERE mode = 'sample' RETURNING 1) SELECT count(*)::int AS n FROM d")).n;
+  await q('DELETE FROM mon_agents WHERE sample');
   if (st.made?.estate?.length) await q('DELETE FROM str_dbestate WHERE id = ANY($1)', [st.made.estate]);
   if (st.made?.pipes?.length) await q('DELETE FROM str_dbpipes WHERE id = ANY($1)', [st.made.pipes]).catch(() => {});
   await q("DELETE FROM mon_events WHERE source = 'sample'");

@@ -234,11 +234,12 @@ export function extendStrata(m) {
     topology: { title: ['Live', 'topology'], sub: 'The applications connected to each monitored database, the databases themselves coloured by live health, their replicas and the pipelines between them. Select anything to see what it’s connected to.', component: 'MonitorTopology' },
     incidents: { title: ['Incidents', 'and alerts'], sub: 'Each time a database crosses an alert rule for long enough, an incident opens. It closes by itself when things are back to normal, or a DBA resolves it.', component: 'MonitorIncidents' },
     alertRules: { title: ['Alert', 'rules'], sub: 'What counts as a problem: a metric, a threshold and how long it has to last. Rules apply to every monitored database unless they name one.', component: 'MonitorRules' },
+    monAgents: { title: ['Hex', 'agents'], sub: 'Small programs inside networks Hex can’t reach. Each checks the databases there with logins kept on its own machine, measures its server and reads the database logs. Here’s what each one does and how it’s doing.', component: 'MonitorAgents' },
     monTargets: { title: ['Monitored', 'databases'], sub: 'The databases Hex connects to, how, and how often. Use a read-only monitoring login; the password is encrypted and never shown again.', component: 'MonitorTargets' },
   });
   const nav = m.nav.map(([g, items]) => [g, items.filter(([id]) => id !== 'dbSchema')]).filter(([, items]) => items.length);
   nav.splice(1, 0, ['THIS APP’S DATABASE', [['dbHealth', 'Database health'], ['dbSchema', 'Table map'], ['dbChecks', 'Data checks'], ['dbJobs', 'Jobs and change log']]]);
-  nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['topology', 'Topology'], ['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases']]]);
+  nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['topology', 'Topology'], ['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases'], ['monAgents', 'Hex agents']]]);
   nav.push(['YOU', [['notifications', 'Notifications'], ['prefs', 'Preferences']]]);
   m.nav = nav;
   m.pages.notifications = { title: ['Your', 'notifications'], sub: 'Alerts and updates from Hex.', component: 'Notifications' };

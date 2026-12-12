@@ -75,7 +75,7 @@ export async function poll(id) {
     const { sampleCheck } = await import('./sample.js');
     const r = sampleCheck(t, at);
     if (!r) return { ok: false, error: 'Unknown sample.' };
-    await record(t, at, Math.round(r.responseMs), r, null, { quiet: true });
+    await record(t, at, Math.round(r.responseMs), r, null, { quiet: true, live: true });
     return { ok: true, took: Math.round(r.responseMs), sample: true };
   }
   if (!col) error = `Monitoring for ${t.engine} isn’t built yet.`;
@@ -115,6 +115,16 @@ export async function record(t, at, took, res, error, opts = {}) {
       await c.q(`INSERT INTO mon_snapshots (target_id, kind, at, prev) VALUES ($1, 'counters', $2, $3) ON CONFLICT (target_id, kind) DO UPDATE SET at = $2, prev = $3`, [t.id, at, JSON.stringify(res.prev)]);
       if (res.ash) await c.q('INSERT INTO mon_ash (target_id, at, samples, load, waits, top) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING',
         [t.id, at, res.ash.samples, res.ash.load, JSON.stringify(res.ash.waits), JSON.stringify(res.ash.top)]);
+      if (res.logs?.length) {
+        const L = res.logs;
+        await c.q(`INSERT INTO mon_logs (target_id, at, level, message, detail, user_name, app, duration_ms)
+          SELECT $1, * FROM unnest($2::timestamptz[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::float8[])`,
+        [t.id, L.map((l) => l.at), L.map((l) => l.level), L.map((l) => l.message), L.map((l) => l.detail || ''), L.map((l) => l.user || ''), L.map((l) => l.app || ''), L.map((l) => l.durationMs ?? null)]);
+      }
+      // a sample agent "sends" with each sample check
+      if (t.mode === 'sample' && t.agent_id && opts.live) await c.q(`UPDATE mon_agents SET last_seen = $2, host = coalesce(host, '{}') || $3,
+        stats = stats || jsonb_build_object('reports', coalesce((stats->>'reports')::bigint, 0) + 1, 'hostReports', coalesce((stats->>'hostReports')::bigint, 0) + 1, 'logLines', coalesce((stats->>'logLines')::bigint, 0) + $4, 'lastAt', $2::timestamptz)
+        WHERE id = $1 AND sample`, [t.agent_id, at, JSON.stringify({ at, cpuPct: res.metrics.host_cpu_pct, memPct: res.metrics.host_mem_pct, diskPct: res.metrics.host_disk_pct, diskFreeBytes: res.metrics.host_disk_free_bytes, load1: res.metrics.host_load1 }), res.logs?.length || 0]);
       // query history in 5-minute buckets
       const d = res.statementDeltas || [];
       if (d.length) {
@@ -216,6 +226,8 @@ export async function cleanUp() {
   const { retentionDays } = await settings();
   const a = await one(`WITH d AS (DELETE FROM mon_points WHERE at < now() - make_interval(days => $1) RETURNING 1) SELECT count(*)::int AS n FROM d`, [retentionDays]);
   await q('DELETE FROM mon_ash WHERE at < now() - make_interval(days => $1)', [retentionDays]);
+  await q('DELETE FROM mon_logs WHERE at < now() - make_interval(days => $1)', [retentionDays]);
+  await q("DELETE FROM mon_agent_activity WHERE at < now() - interval '30 days'");
   await q('DELETE FROM mon_query_stats WHERE bucket < now() - make_interval(days => $1)', [Math.max(retentionDays, 8)]);
   await q("DELETE FROM mon_problems WHERE status = 'resolved' AND resolved_at < now() - interval '365 days'");
   const b = await one(`WITH d AS (DELETE FROM mon_incidents WHERE status = 'resolved' AND resolved_at < now() - interval '365 days' RETURNING 1) SELECT count(*)::int AS n FROM d`);

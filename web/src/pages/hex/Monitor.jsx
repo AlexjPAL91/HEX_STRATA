@@ -7,6 +7,7 @@ import { Icon } from '../../components/icons.jsx';
 import { dateTime, when } from '../../format.js';
 import { LineChart, Spark, fmtUnit, LoadChart, WaitLegend, PlanTree, WAIT_COLOURS, Gauge, LatencyHeatmap, CapacityChart, IncidentCalendar, EventLegend, EVENT_KINDS } from './charts.jsx';
 import { HexGrid, FleetHeatmap } from './Fleet.jsx';
+import { LogsTab } from './Agents.jsx';
 
 export const STATUS = { ok: ['good', 'Up'], warning: ['warn', 'Alert open'], critical: ['bad', 'Critical alert'], down: ['bad', 'Down'], paused: ['neutral', 'Paused'], unknown: ['neutral', 'Waiting for first check'] };
 const SEV = { critical: ['bad', 'Critical'], warning: ['warn', 'Warning'], info: ['info', 'Info'] };
@@ -112,7 +113,7 @@ function SampleCard({ meta, onChange }) {
   const remove = async () => { if (!window.confirm('Remove the five sample databases, their history, problems, and the sample rows they added to Databases and Pipelines?')) return; await api.del('/api/monitor/sample'); setSt('none'); onChange(); };
   return (
     <Card id="sample" title="Sample monitoring data" sub="Five pretend PostgreSQL databases with a week of history, kept live by a simulator">
-      <p style={{ margin: 0 }}>Useful for a demo or to see every screen working before your own databases are added. orders-prod has a lock storm every third hour and a replica that falls behind; billing-pg has a slow full-table read every fourth hour and one query that got slower yesterday. Samples send no notifications and are marked “Sample”.</p>
+      <p style={{ margin: 0 }}>Useful for a demo or to see every screen working before your own databases are added. orders-prod has a lock storm every third hour and a replica that falls behind; billing-pg has a slow full-table read every fourth hour and one query that got slower yesterday. Three are checked through sample Hex agents, with server readings and logs; the warehouse server’s disk is nearly full. Samples send no notifications and are marked “Sample”.</p>
       {msg && <Notice kind="error">{msg}</Notice>}
       <div className="tabs" style={{ alignItems: 'center' }}>
         {st === 'ready' ? <button className="btn danger" onClick={remove}>Remove sample data</button>
@@ -152,13 +153,14 @@ const CHARTS = [
   ['db_load', 'Database load'], ['response_ms', 'Response time'], ['connections_pct', 'Connections used'], ['tps', 'Transactions per second'], ['cache_hit_pct', 'Cache hit ratio'],
   ['active_sessions', 'Active sessions'], ['blocked_sessions', 'Blocked sessions'], ['longest_query_sec', 'Longest running query'], ['rows_written_per_sec', 'Rows written per second'],
   ['db_size_bytes', 'Database size'], ['replication_lag_sec', 'Replication lag'], ['temp_bytes_per_sec', 'Temp files written'], ['xid_age_pct', 'Transaction ID age'],
+  ['host_cpu_pct', 'Server CPU'], ['host_mem_pct', 'Server memory'], ['host_disk_pct', 'Server disk used'],
 ];
 
 export function MonitorDatabase() {
   const { rowId } = useParams();
   const meta = useMeta();
   const [d, reload, err] = useLoad(() => api.get(`/api/monitor/targets/${rowId}`), [rowId]);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'overview');
   const [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
   useEvery(Math.max(30, d?.target.interval || 60), reload);
   if (!rowId) return <Navigate to="/hex/monitor" replace />;
@@ -168,7 +170,7 @@ export function MonitorDatabase() {
   const check = async () => { setBusy(true); setMsg(null); try { const r = await api.post(`/api/monitor/targets/${T.id}/poll`); setMsg(r.ok ? ['ok', `Checked in ${r.took} ms.`] : ['error', r.error]); reload(); } catch (e) { setMsg(['error', e.message]); } setBusy(false); };
   const live = d.incidents.filter((i) => i.status !== 'resolved');
   const tabs = [{ id: 'overview', name: 'Overview' }, ...(deep ? [{ id: 'queries', name: 'Queries' }, { id: 'sessions', name: 'Sessions and locks', count: d.latest.blocked_sessions || undefined }] : []),
-    { id: 'backups', name: 'Backups and replication' }, { id: 'alerts', name: 'Alerts', count: live.length || undefined }];
+    { id: 'backups', name: 'Backups and replication' }, ...(deep && T.agentId ? [{ id: 'logs', name: 'Logs' }] : []), { id: 'alerts', name: 'Alerts', count: live.length || undefined }];
   return (
     <>
       <Hero eyebrow={`Hex · ${meta.engines.find((e) => e.id === T.engine)?.name || T.engine}${d.estate ? ` · ${d.estate.where}` : ''}`} title={[T.name, '']} sub={d.estate?.runs || (T.host ? `${T.host}${T.port ? ':' + T.port : ''} / ${T.dbname}` : '')}>
@@ -179,6 +181,7 @@ export function MonitorDatabase() {
       <div className="hx-statusbar">
         <span className={`hx-led big ${T.status}`} aria-hidden="true" /><Pill m={STATUS} k={T.status} />
         <span className="muted">{T.lastPoll ? `Checked ${ago(T.lastPoll)} · every ${T.interval >= 60 ? `${T.interval / 60} min` : `${T.interval} s`}` : 'Not checked yet'}{T.took ? ` · took ${T.took} ms` : ''}</span>
+        {T.agentId && <Link className="link" to={`/hex/monAgents?id=${T.agentId}`} style={{ fontSize: 13 }}><Icon name="server" size={14} /> {T.agentName ? `Through ${T.agentName}` : 'Through its Hex agent'}</Link>}
         {T.status === 'down' && <span className="hx-err">{T.lastError}{T.lastOk ? ` · last reached ${ago(T.lastOk)}` : ''}</span>}
         {live.length > 0 && <span style={{ marginLeft: 'auto' }}>{live.slice(0, 3).map((i) => <Link key={i.id} to={`/hex/incidents/${i.id}`} className={`pill ${SEV[i.severity][0]}`} style={{ marginLeft: 6 }}>{i.title.replace(` on ${T.name}`, '')}</Link>)}</span>}
       </div>
@@ -188,6 +191,7 @@ export function MonitorDatabase() {
       {tab === 'queries' && <Queries id={T.id} />}
       {tab === 'sessions' && <Sessions id={T.id} />}
       {tab === 'backups' && <Backups id={T.id} d={d} meta={meta} />}
+      {tab === 'logs' && <LogsTab id={T.id} />}
       {tab === 'alerts' && <Alerts d={d} dba={dba} />}
     </>
   );
@@ -292,7 +296,7 @@ function Overview({ d, meta }) {
   const [range, setRange] = useState('1h');
   const [events, reloadEvents] = useLoad(() => api.get(`/api/monitor/events?target=${T.id}&from=${new Date(Date.now() - 15 * 86400e3).toISOString()}`), [T.id]);
   const [adding, setAdding] = useState(false);
-  const shown = CHARTS.filter(([m]) => m !== 'replication_lag_sec' || L.replication_lag_sec !== undefined);
+  const shown = CHARTS.filter(([m]) => (m !== 'replication_lag_sec' || L.replication_lag_sec !== undefined) && (!m.startsWith('host_') || L[m] !== undefined));
   const [s, reload] = useLoad(() => api.get(`/api/monitor/targets/${T.id}/series?range=${range}&metrics=${shown.map((c) => c[0]).join(',')}`), [T.id, range, shown.length]);
   useEvery(60, reload);
   // the strictest live rule for each metric, drawn as the alert line
@@ -628,6 +632,8 @@ export function MonitorTargets({ page }) {
   const meta = useMeta();
   const nav = useNavigate();
   const [list, reload, err] = useLoad(() => api.get('/api/monitor/overview'));
+  const [agents] = useLoad(() => api.get('/api/monitor/agents'));
+  const agentName = (id) => agents?.items.find((a) => a.id === id)?.name;
   const qs = new URLSearchParams(window.location.search);
   const [edit, setEdit] = useState(qs.get('add') ? { ...blank } : null);
   const editId = qs.get('edit');
@@ -646,7 +652,7 @@ export function MonitorTargets({ page }) {
         <div className="table-wrap"><table className="data"><thead><tr><th>Database</th><th>Engine</th><th>Connects to</th><th>Every</th><th>Status</th><th>Last check</th>{dba && <th />}</tr></thead>
           <tbody>{list.targets.map((t) => <tr key={t.id}>
             <td><Link className="link" to={`/hex/monDb/${t.id}`}><strong>{t.name}</strong></Link>{t.estate && <div className="muted" style={{ fontSize: 12 }}>Estate: {t.estate.name}</div>}</td>
-            <td>{meta.engines.find((e) => e.id === t.engine)?.name}</td><td className="mono" style={{ fontSize: 12.5 }}>{t.sample ? 'Simulated sample data' : t.mode === 'agent' ? 'Through a Hex agent' : `${t.username}@${t.host}:${t.port || ''}/${t.dbname}`}</td>
+            <td>{meta.engines.find((e) => e.id === t.engine)?.name}</td><td className="mono" style={{ fontSize: 12.5 }}>{t.agentId ? <Link className="link" to={`/hex/monAgents?id=${t.agentId}`}>Through {agentName(t.agentId) || 'a Hex agent'}{t.sample ? ' (sample)' : ''}</Link> : t.sample ? 'Simulated sample data' : t.mode === 'agent' ? 'Through a Hex agent (none chosen)' : `${t.username}@${t.host}:${t.port || ''}/${t.dbname}`}</td>
             <td>{t.interval >= 60 ? `${t.interval / 60} min` : `${t.interval} s`}</td><td><Pill m={STATUS} k={t.status} />{t.status === 'down' && <div className="hx-err" style={{ fontSize: 12, maxWidth: 280 }}>{t.lastError}</div>}</td>
             <td>{ago(t.lastPoll)}</td>
             {dba && <td style={{ whiteSpace: 'nowrap' }}>{t.sample ? <span className="pill neutral">Sample</span> : <button className="btn small" onClick={() => { setEdit({ ...t, password: '' }); window.scrollTo(0, 0); }}>Change</button>}</td>}</tr>)}
@@ -666,10 +672,12 @@ export function MonitorTargets({ page }) {
 function TargetForm({ start, meta, onDone, onCancel }) {
   const [t, setT] = useState(start);
   const [test, setTest] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  const [agents] = useLoad(() => api.get('/api/monitor/agents'));
+  const viaAgent = t.mode === 'agent';
   const [sql] = useLoad(() => api.get(`/api/monitor/setup-sql?engine=${meta.engines.find((e) => e.id === t.engine)?.ready ? t.engine : 'postgres'}&db=${encodeURIComponent(t.dbname || '')}`), [t.engine, t.dbname]);
   const set = (k) => (e) => setT({ ...t, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const eng = meta.engines.find((e) => e.id === t.engine);
-  const body = () => ({ ...t, port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined, storageLimitGb: t.storageLimitGb ? Number(t.storageLimitGb) : null });
+  const body = () => ({ ...t, port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined, storageLimitGb: t.storageLimitGb ? Number(t.storageLimitGb) : null, agentId: viaAgent && t.agentId ? Number(t.agentId) : null });
   const run = async () => { setBusy(true); setTest(null); try { setTest(await api.post('/api/monitor/test', { ...body(), id: t.id })); } catch (e) { setTest({ ok: false, error: e.message }); } setBusy(false); };
   const save = async () => { setBusy(true); setMsg(null); try { const r = t.id ? await api.put(`/api/monitor/targets/${t.id}`, body()) : await api.post('/api/monitor/targets', body()); onDone(r); } catch (e) { setMsg(e.message); } setBusy(false); };
   const del = async () => { if (!window.confirm(`Stop monitoring ${t.name}? Its readings and incidents are removed.`)) return; await api.del(`/api/monitor/targets/${t.id}`); onDone(null); };
@@ -682,12 +690,16 @@ function TargetForm({ start, meta, onDone, onCancel }) {
           <Field label="Name in Hex"><input value={t.name} onChange={set('name')} /></Field>
           <Field label="Engine"><select value={t.engine} onChange={(e) => { const x = meta.engines.find((y) => y.id === e.target.value); setT({ ...t, engine: x.id, port: x.port }); }}>
             {meta.engines.map((e) => <option key={e.id} value={e.id}>{e.name}{e.ready ? '' : ' (coming)'}</option>)}</select></Field>
+          <Field label="Connect" hint={viaAgent ? 'An agent inside the database’s network checks it and sends the readings' : 'Hex connects to the database itself'}><select value={t.mode} onChange={set('mode')}><option value="direct">Directly from Hex</option><option value="agent">Through a Hex agent</option></select></Field>
+          {viaAgent && <Field label="Agent" hint={agents?.items.length ? 'Or leave unchosen: the first agent whose config names this database takes it on' : 'Add one under Hex agents first'}><select value={t.agentId || ''} onChange={set('agentId')}><option value="">Whichever agent names it</option>{agents?.items.filter((a) => !a.sample).map((a) => <option key={a.id} value={a.id}>{a.name}{a.hostname ? ` · ${a.hostname}` : ''}</option>)}</select></Field>}
+          {!viaAgent && <>
           <Field label="Host" hint="Must be reachable from where Hex runs"><input value={t.host} onChange={set('host')} placeholder="db.example.com" /></Field>
           <Field label="Port"><input type="number" value={t.port || ''} onChange={set('port')} /></Field>
           <Field label="Database"><input value={t.dbname} onChange={set('dbname')} /></Field>
           <Field label="Login"><input value={t.username} onChange={set('username')} autoComplete="off" /></Field>
           <Field label="Password" hint={t.id && t.hasPassword ? 'Leave empty to keep the saved one' : 'Encrypted when saved; never shown again'}><input type="password" value={t.password} onChange={set('password')} autoComplete="new-password" /></Field>
           <Field label="Encryption (TLS)"><select value={t.ssl} onChange={set('ssl')}><option value="prefer">Use if the server offers it</option><option value="require">Require</option><option value="verify">Require and verify the certificate</option><option value="disable">Off</option></select></Field>
+          </>}
           <Field label="Storage limit (GB)" hint="Its disk or plan size, for the storage forecast"><input type="number" min="0" step="any" value={t.storageLimitGb ?? ''} onChange={set('storageLimitGb')} /></Field>
           <Field label="Check every"><select value={t.interval} onChange={set('interval')}>{[15, 30, 60, 120, 300, 600, 900].map((s) => <option key={s} value={s}>{s >= 60 ? `${s / 60} min` : `${s} s`}</option>)}</select></Field>
         </div>
@@ -695,13 +707,14 @@ function TargetForm({ start, meta, onDone, onCancel }) {
         {!eng?.ready && <Notice>{eng?.name} monitoring is coming in a later release. You can add it now; Hex will start checking once it’s built.</Notice>}
         {test && <Notice kind={test.ok ? 'ok' : 'error'}>{test.ok ? `Connected in ${test.took} ms · ${test.version} · ${test.role}${test.topQueries ? ' · top queries on' : ' · top queries off (see the setup script)'}` : `Couldn’t connect: ${test.error}`}</Notice>}
         {msg && <Notice kind="error">{msg}</Notice>}
-        <div className="tabs"><button className="btn" onClick={run} disabled={busy || !eng?.ready || !t.host}>{busy ? 'Working…' : 'Test connection'}</button>
+        <div className="tabs">{!viaAgent && <button className="btn" onClick={run} disabled={busy || !eng?.ready || !t.host}>{busy ? 'Working…' : 'Test connection'}</button>}
           <button className="btn primary" onClick={save} disabled={busy || !t.name.trim()}>{t.id ? 'Save changes' : 'Save and start checking'}</button><button className="btn" onClick={onCancel}>Cancel</button>
           {t.id && <button className="btn danger" onClick={del} style={{ marginLeft: 'auto' }}>Stop monitoring</button>}</div>
       </Card>
       <Card title="First, create the monitoring login" sub="Run once on the database, as an admin">
+        {viaAgent && <Notice>With an agent, the login and its password go in the agent’s <code>hex-agent.json</code> on its own machine, never in Hex. Use <strong>{t.name || 'this database’s name in Hex'}</strong> as its <code>target</code> there.</Notice>}
         {sql ? <><pre className="hx-code">{sql.sql}</pre><div><button className="btn small" onClick={() => navigator.clipboard?.writeText(sql.sql)}><Icon name="copy" size={14} />Copy</button></div></> : <Loading />}
-        <span className="muted" style={{ fontSize: 12 }}>The login can read statistics only: it can’t see table data, change anything or end sessions. Allow Hex’s address through the database firewall.</span>
+        <span className="muted" style={{ fontSize: 12 }}>The login can read statistics only: it can’t see table data, change anything or end sessions. {viaAgent ? 'Allow the agent’s machine through the database firewall.' : 'Allow Hex’s address through the database firewall.'}</span>
       </Card>
     </div>
   );

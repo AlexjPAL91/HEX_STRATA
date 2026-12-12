@@ -301,3 +301,43 @@ export function IncidentCalendar({ data, onPick, picked }) {
     </div>
   );
 }
+
+/* ---------- Log lines over time: stacked bars by kind, 2px gaps, a tooltip per bar ---------- */
+export const LOG_KINDS = [['errors', 'Errors', 'var(--lv-bad)'], ['warnings', 'Warnings', 'var(--lv-warn)'], ['slow', 'Slow statements', 'var(--c1)'], ['other', 'Other', 'var(--lv-none)']];
+export function LogBars({ data, height = 170 }) {
+  const [ref, W] = useWidth();
+  const [hover, setHover] = useState(null);
+  const pad = { l: 44, r: 12, t: 10, b: 22 }, H = height, iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const t0 = new Date(data.from).getTime(), t1 = new Date(data.to).getTime(), span = t1 - t0, stepMs = data.step * 1000;
+  const n = Math.max(1, Math.ceil(span / stepMs)), bw = iw / n;
+  const byT = new Map(data.series.map((s) => [Math.floor(new Date(s.t).getTime() / stepMs), s]));
+  const first = Math.floor(t0 / stepMs);
+  const bars = Array.from({ length: n }, (_, i) => byT.get(first + i) || { t: new Date((first + i) * stepMs), errors: 0, warnings: 0, slow: 0, other: 0 });
+  const tot = (b) => b.errors + b.warnings + b.slow + b.other;
+  const top = niceMax(Math.max(1, ...bars.map(tot)) * 1.08);
+  const y = (v) => pad.t + ih - (v / top) * ih;
+  const xt = [0, 0.25, 0.5, 0.75, 1].map((f) => t0 + f * span);
+  const x = (t) => pad.l + ((t - t0) / span) * iw;
+  return (
+    <div ref={ref} className="hx-chart" style={{ height: H }}>
+      <svg width={W} height={H} role="img" aria-label={`Log lines over time: ${bars.reduce((a, b) => a + b.errors, 0)} errors in this period`} onMouseLeave={() => setHover(null)}>
+        {[0, top / 2, top].map((v) => <g key={v}><line x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} className="hx-grid" /><text x={pad.l - 8} y={y(v) + 4} textAnchor="end" className="hx-axis">{fmtUnit('n', v)}</text></g>)}
+        {xt.map((t, i) => <text key={t} x={x(t)} y={H - 5} textAnchor={i === 0 ? 'start' : i === 4 ? 'end' : 'middle'} className="hx-axis">{tLabel(new Date(t), span)}</text>)}
+        {bars.map((b, i) => {
+          let base = 0;
+          const bx = pad.l + i * bw + (bw > 6 ? 1 : 0), w = Math.max(1, bw - (bw > 6 ? 2 : 0.5));
+          return <g key={i} onMouseEnter={() => setHover({ b, i })}>
+            <rect x={pad.l + i * bw} y={pad.t} width={bw} height={ih} fill="transparent" />
+            {LOG_KINDS.map(([k, , c]) => { if (!b[k]) return null; const y1 = y(base + b[k]), y0 = y(base); base += b[k]; return <rect key={k} x={bx} y={y1 + (base > b[k] ? 0 : 0)} width={w} height={Math.max(1, y0 - y1 - (base > b[k] ? 2 : 0))} rx={base === tot(b) ? Math.min(3, w / 2) : 0} fill={c} />; })}
+          </g>;
+        })}
+        {hover && <rect x={pad.l + hover.i * bw} y={pad.t} width={bw} height={ih} className="hx-pick" pointerEvents="none" />}
+      </svg>
+      {hover && <div className="hx-tip" style={{ left: Math.min(pad.l + hover.i * bw + bw + 8, W - 200), top: 8 }}>
+        <strong>{tot(hover.b).toLocaleString('en-US')} lines</strong><span>{new Date(hover.b.t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+        {LOG_KINDS.filter(([k]) => hover.b[k]).map(([k, name, c]) => <span key={k} className="hx-tip-row"><i style={{ background: c }} />{name}<b>{hover.b[k].toLocaleString('en-US')}</b></span>)}
+      </div>}
+    </div>
+  );
+}
+export const LogLegend = () => <div className="hx-legend">{LOG_KINDS.map(([k, name, c]) => <span key={k}><i style={{ background: c }} />{name}</span>)}</div>;

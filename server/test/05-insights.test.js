@@ -103,9 +103,9 @@ test('problems: related incidents grouped, the lock holder named as the likely r
 });
 
 test('learned baselines: normal per hour of the week, bands on charts, and anomaly rules', async () => {
-  // a week of steady connections at this hour: about 5
+  // steady connections in this hour of the week, for the last three weeks: about 5 (inside the hour, whatever minute the test runs)
   await db.q(`INSERT INTO mon_points (target_id, metric, at, value)
-    SELECT $1, 'connections', now() - make_interval(days => d * 7) - make_interval(mins => m), 5 + (m % 3) - 1 FROM generate_series(1, 3) d, generate_series(0, 20) m ON CONFLICT DO NOTHING`, [tid]);
+    SELECT $1, 'connections', date_trunc('hour', now() - make_interval(days => d * 7)) + make_interval(mins => m), 5 + (m % 3) - 1 FROM generate_series(1, 3) d, generate_series(0, 20) m ON CONFLICT DO NOTHING`, [tid]);
   const { learnBaselines, baselinesOf, normalAt } = await import('../src/monitor/insights.js');
   assert.ok(await learnBaselines(tid) > 0);
   const n = normalAt(await baselinesOf(tid), 'connections', new Date(), 3);

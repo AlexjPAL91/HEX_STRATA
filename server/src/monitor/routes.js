@@ -9,6 +9,7 @@ import { logActivity } from '../lib/activity.js';
 import { seal, open, monitorKey } from './secrets.js';
 import { touchProblem } from './insights.js';
 import { loadSamples, removeSamples, sampleState } from './sample.js';
+import { agentAdmin } from './agents.js';
 import { COLLECTORS, ENGINES, METRICS, poll, probe, settings, fmt, fmtDur } from './index.js';
 import { CHANNELS } from './channels.js';
 import { config } from '../config.js';
@@ -30,7 +31,7 @@ const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
   hasPassword: !!t.secret, interval: t.interval_sec, enabled: t.enabled, state: t.state, lastPoll: t.last_poll, lastOk: t.last_ok, lastError: t.last_error, took: t.took_ms,
-  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null });
+  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined });
 
 /** Latest reading of each metric for some targets: { [targetId]: { metric: value } } */
 async function latest(ids) {
@@ -104,6 +105,7 @@ const targetBody = z.object({
   interval: z.coerce.number().int().min(15).max(3600).default(60),
   enabled: z.boolean().default(true),
   storageLimitGb: z.coerce.number().positive().max(1e6).nullable().optional(),
+  agentId: z.coerce.number().int().positive().nullable().optional(),
 });
 const ruleBody = z.object({
   name: z.string().trim().min(1).max(120),
@@ -152,7 +154,7 @@ export default async function monitorRoutes(app) {
   app.get('/api/monitor/targets', { preHandler: member }, async () => (await many('SELECT * FROM mon_targets ORDER BY name')).map(publicTarget));
 
   app.get('/api/monitor/targets/:id', { preHandler: member }, async (req) => {
-    const t = await one('SELECT t.*, e.database AS estate_name, e.where_ AS estate_where, e.platform AS estate_platform, e.runs AS estate_runs FROM mon_targets t LEFT JOIN str_dbestate e ON e.id = t.estate_id WHERE t.id = $1', [Number(req.params.id) || 0]);
+    const t = await one('SELECT t.*, e.database AS estate_name, e.where_ AS estate_where, e.platform AS estate_platform, e.runs AS estate_runs, ag.name AS agent_name FROM mon_targets t LEFT JOIN str_dbestate e ON e.id = t.estate_id LEFT JOIN mon_agents ag ON ag.id = t.agent_id WHERE t.id = $1', [Number(req.params.id) || 0]);
     if (!t) throw notFound('There’s no monitored database with that number.');
     const live = await liveCounts();
     const info = await one("SELECT data, at FROM mon_snapshots WHERE target_id = $1 AND kind = 'info'", [t.id]);
@@ -194,6 +196,7 @@ export default async function monitorRoutes(app) {
     const t = await one(`INSERT INTO mon_targets (name, estate_id, engine, mode, host, port, dbname, username, secret, ssl, interval_sec, enabled, created_by, options)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
       [b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, await seal(b.password), b.ssl, b.interval, b.enabled, req.user.id, JSON.stringify({ storageLimitGb: b.storageLimitGb || null })]);
+    if (b.mode === 'agent') await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [t.id, b.agentId || null]);
     await logActivity(req, 'Hex', 'Started monitoring a database', b.name, { engine: b.engine, host: b.host });
     if (t.enabled && t.mode === 'direct' && COLLECTORS[t.engine]) await poll(t.id).catch(() => {});
     return publicTarget(await one('SELECT * FROM mon_targets WHERE id = $1', [t.id]));
@@ -208,6 +211,7 @@ export default async function monitorRoutes(app) {
     await q(`UPDATE mon_targets SET name = $2, estate_id = $3, engine = $4, mode = $5, host = $6, port = $7, dbname = $8, username = $9, secret = $10, ssl = $11,
       interval_sec = $12, enabled = $13, state = CASE WHEN $13 THEN state ELSE 'unknown' END, options = options || $14::jsonb WHERE id = $1`,
       [id, b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, secret, b.ssl, b.interval, b.enabled, JSON.stringify({ storageLimitGb: b.storageLimitGb || null })]);
+    await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [id, b.mode === 'agent' ? b.agentId || null : null]);
     await logActivity(req, 'Hex', b.enabled === old.enabled ? 'Changed a monitored database' : b.enabled ? 'Resumed monitoring a database' : 'Paused monitoring a database', b.name);
     return publicTarget(await one('SELECT * FROM mon_targets WHERE id = $1', [id]));
   });
@@ -323,6 +327,7 @@ export default async function monitorRoutes(app) {
   });
 
   await insightRoutes(app, { member, analyst, dba });
+  await agentAdmin(app, { member, dba });
 
   // sample monitoring data: five pretend databases with a week of history, kept live by a simulator
   app.post('/api/monitor/sample', { preHandler: dba }, async (req, reply) => {

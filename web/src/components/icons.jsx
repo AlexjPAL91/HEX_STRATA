@@ -53,6 +53,8 @@ const P = {
   ticket: 'M3 7a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4zM14 6v12',
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 3v4M17 5h4',
   upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
+  download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
+  back: 'M15 6l-6 6 6 6',
   report: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3',
   chevron: 'M9 6l6 6-6 6',
   down: 'M6 9l6 6 6-6',
@@ -68,7 +70,8 @@ export function Icon({ name, size = 18, stroke = 1.8, style, className }) {
 
 // Menu items: the first rule whose words appear in the item's name (or id) picks its icon.
 const RULES = [
-  [/monitored databases/i, 'server'],
+  [/monitored databases/i, 'database'],
+  [/hex agents/i, 'server'],
   [/live monitor/i, 'pulse'],
   [/pulse|dashboard|bench|switchboard|overview|home|flow\b|desk|today/i, 'pulse'],
   [/scorecard|kpi|metric|executive/i, 'target'],

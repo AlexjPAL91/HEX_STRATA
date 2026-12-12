@@ -87,6 +87,37 @@ test('wave 1 visuals: fleet heatmap, response-time spread, capacity forecast, in
   assert.ok((await diego.call('GET', `/api/monitor/events?target=${bp}`)).json.some((e) => e.kind === 'restart' && e.source === 'hex'));
 });
 
+test('sample agents: what each does, host readings, and the database logs they read', async () => {
+  const A = (await diego.call('GET', '/api/monitor/agents')).json.items;
+  assert.deepEqual(A.map((a) => a.name), ['orders-db01', 'orders-db02', 'plant-historian', 'warehouse-01']);
+  const byName = Object.fromEntries(A.map((a) => [a.name, a]));
+  assert.equal(byName['orders-db01'].status, 'online'); assert.equal(byName['plant-historian'].status, 'offline');
+  assert.equal(byName['warehouse-01'].outdated, true, 'an older agent version is flagged');
+  assert.deepEqual(byName['orders-db01'].targets.map((t) => t.name), ['orders-prod']);
+  assert.equal(byName['warehouse-01'].reported.logs[0].format, 'csv');
+  const one = (await diego.call('GET', `/api/monitor/agents/${byName['orders-db01'].id}`)).json;
+  assert.ok(one.hostSeries.cpu.length > 100 && one.hostSeries.disk.length > 100, 'a day of host readings');
+  assert.ok(one.logs24h.errors > 50 && one.activity.some((x) => x.kind === 'token'));
+  const quiet = (await diego.call('GET', `/api/monitor/agents/${byName['plant-historian'].id}`)).json;
+  assert.ok(quiet.activity.some((x) => /plant-mes/.test(x.message)), 'it says why its databases aren’t monitored');
+  // the warehouse server's disk is over 90%: the host rule fired, and the scanner's failed sign-ins are in the log
+  const inv = (await diego.call('GET', '/api/monitor/targets')).json.find((t) => t.name === 'inventory-pg');
+  const s = (await diego.call('GET', `/api/monitor/targets/${inv.id}/series?metrics=host_disk_pct&range=24h`)).json;
+  assert.ok(s.series.host_disk_pct.at(-1)[1] > 90);
+  assert.ok(await db.one("SELECT 1 AS x FROM mon_incidents WHERE target_id = $1 AND metric = 'host_disk_pct' AND status <> 'resolved'", [inv.id]), 'the disk incident is already open');
+  const L = (await diego.call('GET', `/api/monitor/targets/${inv.id}/logs?level=errors`)).json;
+  assert.equal(L.hasAgent, true);
+  assert.equal(L.top[0].pattern, 'password authentication failed for user "…"');
+  const op = (await diego.call('GET', '/api/monitor/targets')).json.find((t) => t.name === 'orders-prod');
+  const S = (await diego.call('GET', `/api/monitor/targets/${op.id}/logs?level=SLOW&range=24h`)).json;
+  assert.ok(S.items.some((x) => /archived/.test(x.message) && x.durationMs >= 55000), 'the storm’s batch update is the slow statement');
+  // live checks keep the agent current
+  await db.q('UPDATE mon_targets SET last_poll = now() - interval \'5 minutes\' WHERE id = $1', [op.id]);
+  await morgan.call('POST', `/api/monitor/targets/${op.id}/poll`);
+  const after = (await diego.call('GET', `/api/monitor/agents/${byName['orders-db01'].id}`)).json;
+  assert.ok(new Date(after.lastSeen) >= new Date(one.lastSeen) && after.host.cpuPct > 0);
+});
+
 test('removing the samples takes away everything they added', async () => {
   const r = (await alex.call('DELETE', '/api/monitor/sample')).json;
   assert.equal(r.removed, 5);
@@ -95,4 +126,5 @@ test('removing the samples takes away everything they added', async () => {
   assert.equal(await db.one("SELECT 1 FROM str_dbpipes WHERE pipeline = 'orders-prod → PAL_DW'"), null);
   assert.equal((await db.one("SELECT count(*)::int AS n FROM mon_problems")).n, 0);
   assert.equal((await db.one("SELECT count(*)::int AS n FROM mon_events")).n, 0, 'sample and per-database events go too');
+  assert.equal((await db.one("SELECT count(*)::int AS n FROM mon_agents WHERE sample")).n, 0, 'and the sample agents');
 });

@@ -1,0 +1,99 @@
+// The Hex agent: checks the databases in its config file with logins kept on this machine, measures the host,
+// reads the database logs, and sends it all to Hex with its token. It needs only outbound HTTPS to Hex.
+import pg from 'pg';
+import os from 'node:os';
+import * as postgres from './collectors/postgres.js';
+import { hostReadings } from './host.js';
+import { LogTail } from './logs.js';
+
+export const VERSION = '1.0.0';
+const COLLECTORS = { postgres };
+
+export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch } = {}) {
+  const base = String(cfg.hexUrl || '').replace(/\/+$/, '');
+  if (!base || !cfg.token) throw new Error('The config needs hexUrl and token.');
+  const state = { targets: new Map(), prev: new Map(), tails: new Map(), helloAt: 0, timers: [] };
+
+  async function call(path, body) {
+    const res = await fetchFn(base + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.token}` }, body: JSON.stringify(body) });
+    let json = null; try { json = await res.json(); } catch { /* empty */ }
+    if (!res.ok) { const e = new Error(json?.error || `Hex answered ${res.status}`); e.status = res.status; throw e; }
+    return json;
+  }
+
+  async function hello() {
+    const r = await call('/api/agent/hello', { version: VERSION, hostname: os.hostname(), os: `${os.type()} ${os.release()} (${os.arch()})`, startedAt: new Date(Date.now() - process.uptime() * 1000),
+      interval: cfg.interval || 60, host: cfg.host !== false, databases: (cfg.databases || []).map((d) => ({ target: d.target, engine: d.engine || 'postgres' })),
+      logs: (cfg.logs || []).map((l) => ({ target: l.target, path: l.path, format: l.format || 'stderr' })) });
+    state.targets = new Map(r.targets.map((t) => [t.name, t]));
+    state.helloAt = Date.now();
+    log(`hex-agent ${VERSION}: connected to Hex as “${r.name}”; ${r.targets.length} databases assigned${r.unknown.length ? `; not in Hex: ${r.unknown.join(', ')}` : ''}`);
+    for (const l of cfg.logs || []) if (!state.tails.has(l.target + l.path)) state.tails.set(l.target + l.path, { target: l.target, tail: new LogTail(l.path, l.format || 'stderr') });
+    return r;
+  }
+
+  async function checkOne(d) {
+    const t = state.targets.get(d.target);
+    if (!t || !t.enabled) return null;
+    const col = COLLECTORS[d.engine || 'postgres'];
+    if (!col) return call('/api/agent/report', { targetId: t.id, error: `This agent can’t check ${d.engine} yet.` });
+    const t0 = Date.now();
+    const client = new pg.Client({ connectionString: d.url, connectionTimeoutMillis: 10000, statement_timeout: 15000, application_name: 'Hex monitor', ssl: d.ssl === false ? false : d.ssl ? { rejectUnauthorized: d.ssl === 'verify' } : undefined });
+    try {
+      await client.connect();
+      const res = await col.collect(client, state.prev.get(t.id) || null);
+      state.prev.set(t.id, res.prev);
+      const { prev, ...result } = res; // counters stay here; Hex doesn't need them
+      return await call('/api/agent/report', { targetId: t.id, at: new Date(), took: Date.now() - t0, result });
+    } catch (e) {
+      if (e.status) throw e; // Hex refused the report: let the caller see it
+      return call('/api/agent/report', { targetId: t.id, at: new Date(), took: Date.now() - t0, error: String(e.message || e).slice(0, 900) });
+    } finally { await client.end().catch(() => {}); }
+  }
+
+  async function checkDatabases() {
+    if (Date.now() - state.helloAt > 10 * 60e3) await hello(); // pick up changes made in Hex every 10 minutes
+    for (const d of cfg.databases || []) {
+      try { await checkOne(d); } catch (e) { log(`couldn’t send ${d.target}: ${e.message}`); if (e.status === 403) state.helloAt = 0; }
+    }
+  }
+
+  async function sendHost() {
+    if (cfg.host === false) return null;
+    return call('/api/agent/host', await hostReadings(cfg.diskPath || (os.platform() === 'win32' ? 'C:\\' : '/')));
+  }
+
+  async function sendLogs() {
+    let n = 0;
+    for (const { target, tail } of state.tails.values()) {
+      const t = state.targets.get(target);
+      const lines = tail.read();
+      if (!t || !lines.length) continue;
+      for (let i = 0; i < lines.length; i += 1000) await call('/api/agent/logs', { targetId: t.id, lines: lines.slice(i, i + 1000) });
+      n += lines.length;
+    }
+    return n;
+  }
+
+  /** One full round: databases, host, logs. */
+  async function cycle() {
+    if (!state.helloAt) await hello();
+    await checkDatabases();
+    try { await sendHost(); } catch (e) { log(`couldn’t send host readings: ${e.message}`); }
+    try { await sendLogs(); } catch (e) { log(`couldn’t send log lines: ${e.message}`); }
+  }
+
+  function start() {
+    let wait = 5000;
+    const loop = async () => {
+      try { await cycle(); wait = 5000; } catch (e) { log(`Hex isn’t answering (${e.message}); trying again in ${Math.round(wait / 1000)} s`); state.helloAt = 0; state.timers.push(setTimeout(loop, wait)); wait = Math.min(wait * 2, 300000); return; }
+      state.timers.push(setTimeout(loop, (cfg.interval || 60) * 1000));
+    };
+    loop();
+    // logs more often than checks, so errors show up quickly
+    state.timers.push(setInterval(() => sendLogs().catch((e) => log(`couldn’t send log lines: ${e.message}`)), 15000));
+  }
+  const stop = () => { for (const t of state.timers) { clearTimeout(t); clearInterval(t); } state.timers = []; };
+
+  return { hello, checkDatabases, sendHost, sendLogs, cycle, start, stop, state };
+}
