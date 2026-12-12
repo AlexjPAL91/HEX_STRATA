@@ -1,4 +1,4 @@
-// Admin › Appearance: how HEX looks for everyone. Changes show here straight away; "Save for everyone" keeps them.
+// Admin › Appearance: how Hex looks for everyone. Changes show here straight away; "Save for everyone" keeps them.
 import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { Hero, Card, Notice } from '../../components/ui.jsx';
@@ -30,7 +30,7 @@ export function StrataLook({ page }) {
     setBusy(false);
   };
   const reset = async () => {
-    if (!window.confirm('Put every appearance setting back to HEX’s defaults, for everyone?')) return;
+    if (!window.confirm('Put every appearance setting back to Hex’s defaults, for everyone?')) return;
     setBusy(true);
     try { const saved = await api.del('/api/admin/look'); setLook(saved); setDraft(withDefaults(saved)); setMsg({ ok: true, text: 'Back to the defaults.' }); }
     catch (e) { setMsg({ ok: false, text: e.message }); }
@@ -66,14 +66,14 @@ export function StrataLook({ page }) {
             <div className="lk-field"><span>Logo</span>
               <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <label className="btn small" style={{ cursor: 'pointer' }}><Icon name="upload" size={14} />{b.logo ? 'Change the logo' : 'Upload a logo'}<input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" hidden onChange={(e) => logo(e.target.files[0])} /></label>
-                {b.logo && <button type="button" className="btn small" onClick={() => set('brand', { logo: null })}>Use HEX’s mark</button>}
+                {b.logo && <button type="button" className="btn small" onClick={() => set('brand', { logo: null })}>Use Hex’s mark</button>}
                 <span className="muted" style={{ fontSize: 12 }}>PNG, SVG or JPEG, up to 280 KB. Shown about 32 pixels high.</span>
               </span>
             </div>
           </div>
           <div className="lk-brandpreview" aria-label="How the name and logo look">
             <span className="muted" style={{ fontSize: 12 }}>Top of the menu</span>
-            <div className="brand" style={{ padding: 0 }}><BrandMark look={draft} size={32} /><span className="brand-text"><span className="brand-name">{b.name || 'HEX'}</span>{b.tagline && <span className="brand-tag">{b.tagline}</span>}</span></div>
+            <div className="brand" style={{ padding: 0 }}><BrandMark look={draft} size={32} /><span className="brand-text"><span className="brand-name">{b.name || 'Hex'}</span>{b.tagline && <span className="brand-tag">{b.tagline}</span>}</span></div>
           </div>
         </div>
         <div className="lk-field"><span>Colours</span>
@@ -119,7 +119,7 @@ export function StrataLook({ page }) {
         <div className="lk-preview"><span className="lk-plabel">Preview: EBSPRD</span><StrataMap cfg={tb} preview previewDb="EBSPRD" page={{ title: ['', ''], sub: '' }} /></div>
       </Card>
 
-      <Card title="Bedrock dashboard" sub="What HEX’s home page shows, and in what order">
+      <Card title="Bedrock dashboard" sub="What Hex’s home page shows, and in what order">
         <div className="lk-grid">
           <ol className="lk-sections">
             {db.sections.map((s, i) => { const [, name, sub] = SECTIONS.find(([id]) => id === s.id); return <li key={s.id} className={s.on ? '' : 'off'}>

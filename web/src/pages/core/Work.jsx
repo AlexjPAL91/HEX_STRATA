@@ -62,7 +62,7 @@ export function Approvals({ page }) {
       <Card title="Approvals" end={<Tabs label="Status" value={status} onChange={setStatus} items={[{ id: 'pending', name: 'Waiting' }, { id: 'approved', name: 'Approved' }, { id: 'rejected', name: 'Rejected' }, { id: 'all', name: 'All' }]} />}>
         {!list ? <Loading /> : <div className="rows">{list.map((a) => (
           <div className="row" key={a.id}>
-            <span className="main"><span className="sub">{a.app}{a.ref ? ' · ' + a.ref : ''} · from {a.requested_by_name || 'HEX'}</span><span className="title">{a.title}</span><span className="sub">{a.detail}</span>{a.reason && <span className="sub">Reason: {a.reason}</span>}</span>
+            <span className="main"><span className="sub">{a.app}{a.ref ? ' · ' + a.ref : ''} · from {a.requested_by_name || 'Hex'}</span><span className="title">{a.title}</span><span className="sub">{a.detail}</span>{a.reason && <span className="sub">Reason: {a.reason}</span>}</span>
             {a.amount !== null && <strong>{money(a.amount, a.currency || 'USD')}</strong>}
             <span className="muted">{a.due_at ? 'Due ' + dateTime(a.due_at) : ''}</span>
             {a.status === 'pending' && a.approver_id === me.user.id ? (

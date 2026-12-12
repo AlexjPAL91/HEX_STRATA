@@ -14,7 +14,7 @@ export async function accessFor(user) {
     if (m.id === 'admin') { if (user.is_admin) out.admin = 'admin'; continue; }
     const r = rows.find((x) => x.area === m.id);
     if (r && r.role !== 'none') out[m.id] = r.role;
-    else if (user.is_admin && m.id === 'hex' && !r) out[m.id] = 'dba'; // admins can always run HEX
+    else if (user.is_admin && m.id === 'hex' && !r) out[m.id] = 'dba'; // admins can always run Hex
     else if (m.everyone) out[m.id] = m.everyone;
   }
   return out;

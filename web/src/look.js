@@ -1,6 +1,6 @@
 import { createContext, createElement, useContext } from 'react';
 
-// How HEX looks for everyone (Admin › Appearance). Kept in step with server/src/modules/strata/look.js.
+// How Hex looks for everyone (Admin › Appearance). Kept in step with server/src/modules/strata/look.js.
 export const SECTIONS = [
   ['estate', 'Estate map', 'The database estate, in the map style chosen above'],
   ['tiles', 'Figure tiles', 'Open, needs action, needs a look, finished'],
@@ -8,15 +8,15 @@ export const SECTIONS = [
   ['status', 'Where things stand', 'Every list by status'],
   ['places', 'Open work by place', 'Unfinished records by database or site'],
   ['recent', 'Latest added', 'The newest records'],
-  ['pages', 'Everything in HEX', 'A card for every page'],
+  ['pages', 'Everything in Hex', 'A card for every page'],
 ];
 export const DEFAULT_LOOK = {
-  brand: { name: 'HEX', tagline: 'by Strata', logo: null, scheme: 'blueprint', accent: null, mode: 'system', density: 'comfortable' },
+  brand: { name: 'Hex', tagline: 'by Strata', logo: null, scheme: 'hex', accent: null, mode: 'system', density: 'comfortable' },
   estate: { style: 'iso', colourBy: 'status', pipelines: true, canvas: 'dark', labels: 'full' },
   tables: { style: 'cards', columns: 6, links: 'straight' },
   dashboard: { sections: SECTIONS.map(([id]) => ({ id, on: true })), tiles: 'cards', chart: 'bars', columns: 2 },
 };
-export const SCHEMES = [['blueprint', 'Blueprint', '#6FA8FF', '#0B2A5B'], ['gold', 'Gold', '#E9C46A', '#14213D'], ['harbour', 'Harbour', '#4FB3BF', '#0F3D4C'], ['graphite', 'Graphite', '#9AA4B2', '#24272E'], ['plum', 'Plum', '#C58BD6', '#3B1F45'], ['copper', 'Copper', '#D88A5B', '#3D2418']];
+export const SCHEMES = [['hex', 'Hex', '#3EFD19', '#0B2E24'], ['blueprint', 'Blueprint', '#6FA8FF', '#0B2A5B'], ['gold', 'Gold', '#E9C46A', '#14213D'], ['harbour', 'Harbour', '#4FB3BF', '#0F3D4C'], ['graphite', 'Graphite', '#9AA4B2', '#24272E'], ['plum', 'Plum', '#C58BD6', '#3B1F45'], ['copper', 'Copper', '#D88A5B', '#3D2418']];
 
 /** Fill in anything missing, so pages can read any setting without checks. */
 export function withDefaults(v = {}) {
@@ -40,7 +40,7 @@ export function applyTheme(look, prefs = {}) {
   const b = (look || DEFAULT_LOOK).brand, r = document.documentElement;
   const want = prefs.mode || b.mode || 'system';
   r.dataset.mode = want === 'system' ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : want;
-  const scheme = prefs.scheme || b.scheme || 'blueprint';
+  const scheme = prefs.scheme || b.scheme || 'hex';
   r.dataset.density = prefs.density || b.density || 'comfortable';
   r.dataset.width = prefs.width || 'full';
   const props = ['--accent', '--accent-text', '--accent-soft', '--link', '--brand', '--on-accent'];
@@ -55,15 +55,16 @@ export function applyTheme(look, prefs = {}) {
     r.style.setProperty('--accent-soft', dark ? mix(a, [18, 20, 26], 0.82) : mix(a, [255, 255, 255], 0.86));
     r.style.setProperty('--brand', mix(a, [10, 14, 30], 0.78));
   } else r.dataset.scheme = scheme === 'custom' ? 'blueprint' : scheme;
-  document.title = b.name || 'HEX';
+  document.title = b.name || 'Hex';
 }
 
-/** The logo: the uploaded picture, or HEX's layered mark in the accent colour. */
+/** The logo: the uploaded picture, or the Hex mark. */
 export function BrandMark({ look, size = 30 }) {
   const b = (look || DEFAULT_LOOK).brand;
   if (b.logo) return createElement('img', { src: b.logo, alt: '', style: { height: size, width: 'auto', maxWidth: size * 3, objectFit: 'contain', display: 'block' } });
-  return createElement('svg', { width: size, height: size, viewBox: '0 0 32 32', 'aria-hidden': 'true' },
-    createElement('path', { d: 'M16 3 29 10 16 17 3 10z', fill: 'var(--accent)' }),
-    createElement('path', { d: 'M3 16l13 7 13-7', fill: 'none', stroke: 'var(--accent)', strokeWidth: 2.6, strokeLinejoin: 'round', opacity: 0.75 }),
-    createElement('path', { d: 'M3 22l13 7 13-7', fill: 'none', stroke: 'var(--accent)', strokeWidth: 2.6, strokeLinejoin: 'round', opacity: 0.5 }));
+  // the Hex mark: an open isometric square over two chevrons, deep to bright green
+  return createElement('svg', { width: size, height: size, viewBox: '0 0 100 104', 'aria-hidden': 'true', style: { display: 'block', flex: 'none' } },
+    createElement('path', { d: 'M50 0 94 30 50 60 6 30zM50 12 23.6 30 50 48 76.4 30z', fill: '#0E5A43', fillRule: 'evenodd' }),
+    createElement('path', { d: 'M6 44 50 74 94 44 94 55 50 85 6 55z', fill: '#14B67F' }),
+    createElement('path', { d: 'M6 63 50 93 94 63 94 74 50 104 6 74z', fill: '#3EFD19' }));
 }

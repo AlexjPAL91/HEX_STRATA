@@ -1,4 +1,4 @@
-# Put HEX online with GitHub, Render and Neon
+# Put Hex online with GitHub, Render and Neon
 
 GitHub holds the code, **Render** runs it from your repository, **Neon** is the database, and **UptimeRobot** keeps it awake. All four have free plans, and it's the same set-up as Axis, so you already have every account.
 
@@ -11,18 +11,18 @@ GitHub holds the code, **Render** runs it from your repository, **Neon** is the 
 
 ## 1. The code on GitHub
 
-The code is in the `HEX` repository. `render.yaml`, `Dockerfile` and `package-lock.json` sit at the top level, next to the `server` and `web` folders.
+The code is in the `Hex` repository. `render.yaml`, `Dockerfile` and `package-lock.json` sit at the top level, next to the `server` and `web` folders.
 
 ## 2. Create the database on Neon
 
 1. neon.com → **New project** → name `strata`, Postgres 16 or newer, the region closest to your Render region.
 2. Copy the **connection string**. It looks like `postgres://…neon.tech/neondb?sslmode=require`.
 
-HEX creates its own tables the first time it starts.
+Hex creates its own tables the first time it starts.
 
 ## 3. Deploy on Render
 
-1. Render → **+ New** → **Blueprint** → pick the `HEX` repository. (If it isn't listed, use **Configure GitHub access** to add it.)
+1. Render → **+ New** → **Blueprint** → pick the `Hex` repository. (If it isn't listed, use **Configure GitHub access** to add it.)
 2. Render reads `render.yaml` and asks for:
 
 | Setting | What to put |
@@ -43,8 +43,8 @@ Open the address Render shows (`https://strata-xxxx.onrender.com`) and sign in w
 
 - **Admin › Appearance**: name, logo, colours, and the style of the estate map, table maps and Bedrock dashboard ([APPEARANCE.md](APPEARANCE.md)).
 - **Admin › Users**: invite colleagues. Without email set up, the invite link appears on screen; send it yourself.
-- **Admin › Access to HEX**: give each person a role: **viewer** (estate and other databases' table maps), **analyst** (also HEX's own database pages) or **DBA** (also loads table catalogs). Admins are DBAs automatically.
-- **HEX › Databases**: add your own databases. Each new row appears on the estate map straight away. Then open its table map and use **Load the real catalog**.
+- **Admin › Access to Hex**: give each person a role: **viewer** (estate and other databases' table maps), **analyst** (also Hex's own database pages) or **DBA** (also loads table catalogs). Admins are DBAs automatically.
+- **Hex › Databases**: add your own databases. Each new row appears on the estate map straight away. Then open its table map and use **Load the real catalog**.
 
 ## 5. Keep it awake
 
@@ -52,11 +52,11 @@ UptimeRobot → **Add New Monitor** → HTTP(s) → `https://strata-xxxx.onrende
 
 ## 6. Email (optional)
 
-Invites, password resets and scheduled reports go out by email once `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` (`HEX <mailbox@your-company.com>`) are set. Until then every message waits in the `outbox` table.
+Invites, password resets and scheduled reports go out by email once `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` (`Hex <mailbox@your-company.com>`) are set. Until then every message waits in the `outbox` table.
 
 ## Updating
 
-Every commit to `main` redeploys. Database changes run as HEX starts and only ever add. To undo an update: Render → **Manual Deploy → Deploy a specific commit**.
+Every commit to `main` redeploys. Database changes run as Hex starts and only ever add. To undo an update: Render → **Manual Deploy → Deploy a specific commit**.
 
 ## If something goes wrong
 

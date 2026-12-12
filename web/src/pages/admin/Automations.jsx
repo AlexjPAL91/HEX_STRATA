@@ -4,7 +4,7 @@ import { Hero, Card, Field, Notice, Tabs, useLoad, Loading } from '../../compone
 import { dateTime } from '../../format.js';
 
 const TRIG = [['status_changed', 'A status changes'], ['row_added', 'A row is added'], ['date_due', 'A date is coming up'], ['approval_requested', 'An approval is requested']];
-const ACT = [['notify', 'Notify in HEX'], ['create_task', 'Create a task'], ['email', 'Send an email'], ['set_field', 'Set a field']];
+const ACT = [['notify', 'Notify in Hex'], ['create_task', 'Create a task'], ['email', 'Send an email'], ['set_field', 'Set a field']];
 const OPS = [['eq', 'is'], ['neq', 'is not'], ['contains', 'contains'], ['gt', 'is more than'], ['lt', 'is less than']];
 const blank = () => ({ name: '', enabled: true, trigger: { type: 'status_changed', dataset: '', to: '' }, conditions: [], actions: [{ type: 'notify', to: { kind: 'module', target: '' }, message: '' }] });
 

@@ -1,4 +1,4 @@
-// Calls the HEX server. Every change sends x-hex-csrf, which the server requires.
+// Calls the Hex server. Every change sends x-hex-csrf, which the server requires.
 import { demoRequest, DEMO_NOTE } from './demo/api.js';
 export const DEMO = import.meta.env.VITE_DEMO === 'true';
 

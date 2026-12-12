@@ -1,4 +1,4 @@
--- HEX: one table per page, generated from spec.json
+-- Hex: one table per page, generated from spec.json
 CREATE TABLE str_dbestate (
   id serial PRIMARY KEY,
   database text NOT NULL DEFAULT '',

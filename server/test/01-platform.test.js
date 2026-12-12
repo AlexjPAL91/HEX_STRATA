@@ -21,10 +21,10 @@ test('changes need the request header', async () => {
   assert.equal(r.statusCode, 400);
 });
 
-test('only HEX and Admin: each person sees HEX, admins also Admin', async () => {
+test('only Hex and Admin: each person sees Hex, admins also Admin', async () => {
   const a = (await alex.call('GET', '/api/me')).json;
   assert.deepEqual(a.areas.map((x) => x.id), ['hex', 'admin']);
-  assert.equal(a.areas[0].name, 'HEX');
+  assert.equal(a.areas[0].name, 'Hex');
   assert.equal(a.access.hex, 'dba');
   const nav = a.areas[0].nav.map(([g]) => g);
   assert.deepEqual(nav, ['ESTATE', 'MONITORING', 'THIS APP’S DATABASE', 'GOVERNANCE', 'YOU']);
@@ -36,7 +36,7 @@ test('only HEX and Admin: each person sees HEX, admins also Admin', async () => 
   for (const gone of ['/api/treasury/flow', '/api/vault/documents', '/api/cadence/projects', '/api/core/scorecards']) assert.equal((await alex.call('GET', gone)).status, 404, gone);
 });
 
-test('admin: invite, give a HEX role, groups, activity', async () => {
+test('admin: invite, give a Hex role, groups, activity', async () => {
   const inv = await alex.call('POST', '/api/admin/users', { email: 'new.person@strata.example', name: 'New Person', title: 'Analyst' });
   assert.equal(inv.status, 200);
   const token = new URL(inv.json.inviteLink).searchParams.get('token');
@@ -56,16 +56,16 @@ test('admin: invite, give a HEX role, groups, activity', async () => {
   assert.equal((await np.call('GET', '/api/me')).status, 401, 'suspension ends sessions');
 });
 
-test('preferences, notifications, reports and import targets are HEX’s own', async () => {
+test('preferences, notifications, reports and import targets are Hex’s own', async () => {
   assert.equal((await alex.call('PUT', '/api/me/preferences', { mode: 'dark', scheme: 'harbour' })).status, 200);
   assert.equal((await alex.call('PUT', '/api/me/preferences', { mode: 'neon' })).status, 400);
   assert.equal((await alex.call('GET', '/api/me')).json.prefs.mode, 'dark');
-  assert.ok((await alex.call('GET', '/api/notifications')).json.some((n) => n.app === 'HEX'));
+  assert.ok((await alex.call('GET', '/api/notifications')).json.some((n) => n.app === 'Hex'));
   const lib = (await alex.call('GET', '/api/reports/library')).json;
   assert.ok(JSON.stringify(lib).includes('str_dbestate'));
   assert.ok(!JSON.stringify(lib).includes('trs_'));
   const targets = (await alex.call('GET', '/api/import/targets')).json;
-  assert.ok(targets.length && targets.every((t) => t.area === 'hex'), 'imports go into HEX lists');
+  assert.ok(targets.length && targets.every((t) => t.area === 'hex'), 'imports go into Hex lists');
   assert.ok((await alex.call('GET', '/api/automations/meta')).json.templates.every((t) => !t.trigger.dataset || t.trigger.dataset.startsWith('str_')));
-  assert.equal((await diego.call('GET', '/api/strata/map')).status, 403, 'viewers can’t read HEX’s own database');
+  assert.equal((await diego.call('GET', '/api/strata/map')).status, 403, 'viewers can’t read Hex’s own database');
 });

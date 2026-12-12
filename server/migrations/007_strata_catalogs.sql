@@ -1,4 +1,4 @@
--- HEX: table catalogs for the other databases in the estate (tables, columns, keys, links), one row per database.
+-- Hex: table catalogs for the other databases in the estate (tables, columns, keys, links), one row per database.
 -- A catalog is loaded by a DBA from a query run on that database, or comes from the sample data.
 CREATE TABLE strata_catalogs (
   database   text PRIMARY KEY,

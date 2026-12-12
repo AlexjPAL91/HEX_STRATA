@@ -1,5 +1,5 @@
 // Passwords for monitored databases, encrypted at rest with AES-256-GCM.
-// The key comes from MONITOR_KEY (32 bytes as 64 hex characters or base64). Without it, HEX makes a key
+// The key comes from MONITOR_KEY (32 bytes as 64 hex characters or base64). Without it, Hex makes a key
 // and keeps it in app_settings so monitoring still works; Admin is told to set MONITOR_KEY, because a key
 // kept in the same database protects much less.
 import crypto from 'node:crypto';

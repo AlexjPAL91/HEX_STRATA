@@ -1,18 +1,18 @@
 # Sign in with Microsoft
 
-People sign in to HEX with their work Microsoft account. HEX uses OpenID Connect with the authorization code flow and PKCE, checks Microsoft's signature on every sign-in, and only accepts accounts from your tenant.
+People sign in to Hex with their work Microsoft account. Hex uses OpenID Connect with the authorization code flow and PKCE, checks Microsoft's signature on every sign-in, and only accepts accounts from your tenant.
 
-## 1. Register HEX in Entra ID (about 10 minutes, needs an Entra admin)
+## 1. Register Hex in Entra ID (about 10 minutes, needs an Entra admin)
 
 1. Azure portal → **Microsoft Entra ID** → **App registrations** → **New registration**.
-2. Name: `HEX`. Supported account types: **Accounts in this organizational directory only**.
-3. Redirect URI: platform **Web**, address `https://<your HEX address>/api/auth/microsoft/callback` (for Render, `https://axis-xxxx.onrender.com/api/auth/microsoft/callback`).
+2. Name: `Hex`. Supported account types: **Accounts in this organizational directory only**.
+3. Redirect URI: platform **Web**, address `https://<your Hex address>/api/auth/microsoft/callback` (for Render, `https://axis-xxxx.onrender.com/api/auth/microsoft/callback`).
 4. After it's created, copy the **Application (client) ID** and **Directory (tenant) ID**.
 5. **Certificates & secrets** → **New client secret** → copy its **Value** (shown once). Note the expiry date and renew it before then.
 6. **Token configuration** → **Add optional claim** → ID token → `email`. If you want groups to control access: **Add groups claim** → **Security groups** → ID token: **Group ID**.
 7. **API permissions**: the default `User.Read` (delegated) is enough. Grant admin consent so people aren't asked.
 
-## 2. Tell HEX
+## 2. Tell Hex
 
 Set these in Render's **Environment** tab (or `.env`), then redeploy:
 
@@ -26,23 +26,23 @@ Set these in Render's **Environment** tab (or `.env`), then redeploy:
 | `MS_GROUP_MAP` | Optional; see below |
 | `PASSWORD_SIGN_IN` | Leave `true` while you test. Then `false`: only admins keep passwords, for emergencies |
 
-The sign-in page then shows **Sign in with Microsoft**. Existing HEX accounts are linked the first time someone signs in, by email address.
+The sign-in page then shows **Sign in with Microsoft**. Existing Hex accounts are linked the first time someone signs in, by email address.
 
 ## 3. Let Entra groups decide access (optional)
 
-`MS_GROUP_MAP` maps an Entra group's object id to HEX access:
+`MS_GROUP_MAP` maps an Entra group's object id to Hex access:
 
 ```json
 { "4a1f…": "admin", "7c2e…": "treasury:approver", "9b3d…": "treasury:member", "1e6a…": "cadence:pm" }
 ```
 
 At every sign-in:
-- People in an `admin` group become HEX admins; people not in it lose admin rights.
+- People in an `admin` group become Hex admins; people not in it lose admin rights.
 - For each area named in the map, people get the highest role their groups give them, and lose that area if they're in none of its groups.
 - Areas not named in the map are still managed in Admin › Provisioning.
 
 ### Groups that follow Entra (for Document Vault access)
 
-In **Admin › Microsoft sign-in**, paste an Entra security group’s Object ID next to an HEX group. At each Microsoft sign-in, HEX adds the person to, or removes them from, every linked group to match Entra. Document Vault roles granted to that HEX group (in **Document Vault › Categories & access**) then follow Entra. If the token has no groups claim at all, linked groups are left as they are.
+In **Admin › Microsoft sign-in**, paste an Entra security group’s Object ID next to an Hex group. At each Microsoft sign-in, Hex adds the person to, or removes them from, every linked group to match Entra. Document Vault roles granted to that Hex group (in **Document Vault › Categories & access**) then follow Entra. If the token has no groups claim at all, linked groups are left as they are.
 
 If someone is in more than 200 groups, Microsoft leaves groups out of the token; give them access in Provisioning instead, or use a group filter in the app registration.

@@ -49,7 +49,7 @@ export async function requireUser(req) {
   if (!req.user) throw unauthorized();
 }
 
-/** Blocks cross-site form posts: changes must come from HEX's own pages, which send this header. */
+/** Blocks cross-site form posts: changes must come from Hex's own pages, which send this header. */
 export async function csrfGuard(req) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
   if (req.headers['x-hex-csrf'] !== '1') throw badRequest('Missing request header. Reload the page and try again.');

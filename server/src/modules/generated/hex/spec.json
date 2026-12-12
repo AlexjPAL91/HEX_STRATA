@@ -1,6 +1,6 @@
 {
  "id": "hex",
- "name": "HEX",
+ "name": "Hex",
  "code": "STR",
  "kind": "module",
  "landing": "db",
@@ -205,16 +205,16 @@
     ],
     [
      "psa_core",
-     "HEX workspace",
+     "Hex workspace",
      "Axis sample workspace (runs in the browser)",
      "8 tables",
      "This browser",
      "Healthy"
     ],
     [
-     "HEX app",
+     "Hex app",
      "PostgreSQL 16",
-     "This app: HEX itself",
+     "This app: Hex itself",
      "0.2 GB",
      "Neon on AWS",
      "Healthy"
@@ -441,7 +441,7 @@
      "Healthy"
     ],
     [
-     "HEX app",
+     "Hex app",
      "Neon point-in-time restore",
      "Continuous",
      "1 h / 0",

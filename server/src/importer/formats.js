@@ -1,4 +1,4 @@
-// Every file format HEX accepts. read: 'parse' = read directly; 'office' = converted with LibreOffice; 'ocr' = text recognised with Tesseract;
+// Every file format Hex accepts. read: 'parse' = read directly; 'office' = converted with LibreOffice; 'ocr' = text recognised with Tesseract;
 // 'store' = kept in the Document Vault without reading the contents.
 const F = [];
 const f = (id, name, exts, family, read, use) => F.push({ id, name, exts, family, read, use });
@@ -18,7 +18,7 @@ f('xml', 'XML', ['xml'], 'Structured data', 'parse', 'Repeating records are foun
 f('yaml', 'YAML', ['yaml', 'yml'], 'Structured data', 'parse', 'Simple lists of records');
 f('html', 'HTML table', ['html', 'htm'], 'Structured data', 'parse', 'Tables saved from web pages');
 f('md', 'Markdown table', ['md', 'markdown'], 'Structured data', 'parse', 'Tables from notes and wikis');
-f('sql', 'SQL script', ['sql'], 'Structured data', 'parse', 'Run in the HEX workspace (with the HEX module)');
+f('sql', 'SQL script', ['sql'], 'Structured data', 'parse', 'Run in the Hex workspace (with the Hex module)');
 // banking and finance
 f('bai2', 'BAI2 bank statement', ['bai', 'bai2'], 'Banking and finance', 'parse', 'US bank statements');
 f('mt940', 'SWIFT MT940 / MT942', ['mt940', 'sta', '940', 'mt942'], 'Banking and finance', 'parse', 'International bank statements');

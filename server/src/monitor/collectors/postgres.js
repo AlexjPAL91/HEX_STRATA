@@ -6,7 +6,7 @@ export const engine = 'postgres';
 export const label = 'PostgreSQL';
 export const defaultPort = 5432;
 
-/** The SQL a DBA runs once to create HEX's read-only monitoring login. */
+/** The SQL a DBA runs once to create Hex's read-only monitoring login. */
 export const setupSql = (dbname = 'your_database') => `-- Run as a superuser (or the cloud provider's admin role). Choose a long random password.
 CREATE ROLE hex_monitor WITH LOGIN PASSWORD 'change-me' CONNECTION LIMIT 5;
 GRANT pg_monitor TO hex_monitor;          -- read-only access to the statistics views
@@ -22,7 +22,7 @@ export async function connect(t, password) {
   const client = new pg.Client({
     host: t.host, port: t.port || defaultPort, database: t.dbname, user: t.username, password,
     ssl: SSL[t.ssl] ?? SSL.prefer, connectionTimeoutMillis: 10000, statement_timeout: 15000, query_timeout: 20000,
-    application_name: 'HEX monitor',
+    application_name: 'Hex monitor',
   });
   try { await client.connect(); }
   catch (e) {
@@ -58,8 +58,10 @@ export async function collect(c, prev = null) {
       wait_event_type, wait_event, pg_blocking_pids(pid) AS blocked_by,
       extract(epoch FROM now() - query_start)::float AS query_sec, extract(epoch FROM now() - xact_start)::float AS xact_sec,
       extract(epoch FROM now() - state_change)::float AS state_sec, backend_start, left(query, 2000) AS query
-    FROM pg_stat_activity WHERE pid <> pg_backend_pid()`);
-  const clients = sess.filter((s) => s.backend_type === 'client backend');
+    FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND application_name <> 'Hex monitor'`);
+  // connections count against max_connections across the whole server; everything else is this database's own
+  const serverClients = sess.filter((s) => s.backend_type === 'client backend');
+  const clients = serverClients.filter((s) => s.datname === info.db);
   const active = clients.filter((s) => s.state === 'active');
   const blocked = clients.filter((s) => s.blocked_by && s.blocked_by.length);
   const idleTx = clients.filter((s) => /idle in transaction/.test(s.state || ''));
@@ -88,7 +90,7 @@ export async function collect(c, prev = null) {
     const col = info.vnum >= 130000 ? { total: 'total_exec_time', mean: 'mean_exec_time' } : { total: 'total_time', mean: 'mean_time' };
     const st = await rows(`SELECT queryid::text AS id, left(query, 4000) AS query, calls::bigint AS calls, ${col.total}::float AS total_ms, rows::bigint AS rows,
         shared_blks_hit::bigint AS hit, shared_blks_read::bigint AS read
-      FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid WHERE d.datname = current_database() AND queryid IS NOT NULL
+      FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid WHERE d.datname = current_database() AND queryid IS NOT NULL AND s.userid <> (SELECT oid FROM pg_roles WHERE rolname = current_user)
       ORDER BY ${col.total} DESC LIMIT 500`).catch((e) => { queries.available = false; queries.reason = e.message; return null; });
     if (st) {
       statements = Object.fromEntries(st.map((s) => [s.id, [s.calls, s.total_ms, s.rows]]));
@@ -119,7 +121,8 @@ export async function collect(c, prev = null) {
   const metrics = {
     up: 1,
     connections: clients.length,
-    connections_pct: (100 * clients.length) / info.max_conns,
+    connections_pct: (100 * serverClients.length) / info.max_conns,
+    server_connections: serverClients.length,
     active_sessions: active.length,
     idle_in_tx: idleTx.length,
     idle_in_tx_sec: maxSec(idleTx, 'state_sec'),
@@ -159,7 +162,7 @@ export async function collect(c, prev = null) {
     snapshots: {
       info: { engine, version: info.version.split(' on ')[0], versionFull: info.version, started: info.started, role: info.replica ? 'replica' : 'primary', database: info.db,
         maxConnections: info.max_conns, sharedBuffers: info.shared_buffers, archiveMode: info.archive_mode, pgStatStatements: info.pgss, waits: byWait,
-        serverSessions: sess.length, backgroundProcesses: sess.filter((s) => s.backend_type !== 'client backend').length },
+        serverSessions: sess.length, serverConnections: serverClients.length, backgroundProcesses: sess.filter((s) => s.backend_type !== 'client backend').length },
       sessions: { items: sessions, total: clients.length },
       locks,
       queries,

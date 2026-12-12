@@ -43,7 +43,7 @@ export function Import({ page, area }) {
           <input type="file" accept={accept} onChange={(e) => e.target.files[0] && stage(e.target.files[0])} />
         </label>
       </Step>
-      {job && <Step n="2" title="What HEX found" sub={`${job.total} records · ${job.fields.length} fields`}>
+      {job && <Step n="2" title="What Hex found" sub={`${job.total} records · ${job.fields.length} fields`}>
         <div className="form-grid">
           <Field label="Format"><select value={job.format} onChange={(e) => reparse({ format: e.target.value })}>{(formats || []).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}{!(formats || []).some((f) => f.id === job.format) && <option value={job.format}>{job.formatName}</option>}</select></Field>
           {job.sheets && <Field label="Sheet"><select onChange={(e) => reparse({ options: { sheet: e.target.value } })}>{job.sheets.map((s) => <option key={s}>{s}</option>)}</select></Field>}

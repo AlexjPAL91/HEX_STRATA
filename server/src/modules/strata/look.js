@@ -1,4 +1,4 @@
-// How HEX looks for everyone: brand, the estate map, the table map and the Bedrock dashboard.
+// How Hex looks for everyone: brand, the estate map, the table map and the Bedrock dashboard.
 // Admins set it in Admin › Appearance; each person can still choose light or dark for themselves.
 import { z } from 'zod';
 import { one, q } from '../../db.js';
@@ -7,7 +7,7 @@ import { logActivity } from '../../lib/activity.js';
 
 export const SECTIONS = ['estate', 'tiles', 'attention', 'status', 'places', 'recent', 'pages'];
 export const DEFAULT_LOOK = {
-  brand: { name: 'HEX', tagline: 'by Strata', logo: null, scheme: 'blueprint', accent: null, mode: 'system', density: 'comfortable' },
+  brand: { name: 'Hex', tagline: 'by Strata', logo: null, scheme: 'hex', accent: null, mode: 'system', density: 'comfortable' },
   estate: { style: 'iso', colourBy: 'status', pipelines: true, canvas: 'dark', labels: 'full' },
   tables: { style: 'cards', columns: 6, links: 'straight' },
   dashboard: { sections: SECTIONS.map((id) => ({ id, on: true })), tiles: 'cards', chart: 'bars', columns: 2 },
@@ -18,7 +18,7 @@ const schema = z.object({
   brand: z.object({
     name: z.string().trim().min(1).max(40), tagline: z.string().trim().max(60),
     logo: z.string().max(400_000).regex(/^data:image\/(png|jpeg|svg\+xml|webp|gif);base64,[A-Za-z0-9+/=]+$/).nullable(),
-    scheme: z.enum(['gold', 'harbour', 'graphite', 'plum', 'copper', 'blueprint', 'custom']), accent: hex.nullable(),
+    scheme: z.enum(['hex', 'gold', 'harbour', 'graphite', 'plum', 'copper', 'blueprint', 'custom']), accent: hex.nullable(),
     mode: z.enum(['system', 'light', 'dark']), density: z.enum(['comfortable', 'compact']),
   }).strict(),
   estate: z.object({
@@ -52,17 +52,17 @@ export async function lookPublic(app) {
 
 export async function lookRoutes(app) {
   app.put('/api/admin/look', async (req) => {
-    if (!req.user.is_admin) throw forbidden('Only admins can change how HEX looks.');
+    if (!req.user.is_admin) throw forbidden('Only admins can change how Hex looks.');
     const v = parse(schema, req.body);
     await q(`INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES ('look', $1, now(), $2)
       ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now(), updated_by = $2`, [JSON.stringify(v), req.user.id]);
-    await logActivity(req, 'HEX', 'Changed the appearance', v.brand.name, { estate: v.estate.style, tables: v.tables.style });
+    await logActivity(req, 'Hex', 'Changed the appearance', v.brand.name, { estate: v.estate.style, tables: v.tables.style });
     return getLook();
   });
   app.delete('/api/admin/look', async (req) => {
-    if (!req.user.is_admin) throw forbidden('Only admins can change how HEX looks.');
+    if (!req.user.is_admin) throw forbidden('Only admins can change how Hex looks.');
     await q("DELETE FROM app_settings WHERE key = 'look'");
-    await logActivity(req, 'HEX', 'Reset the appearance to the defaults', 'HEX');
+    await logActivity(req, 'Hex', 'Reset the appearance to the defaults', 'Hex');
     return getLook();
   });
 }

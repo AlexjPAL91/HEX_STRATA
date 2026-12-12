@@ -43,7 +43,7 @@ function Shell() {
   }, [me]);
   return (
     <div className="shell">
-      {DEMO && <div className="demo-banner" role="note"><strong>HEX demo</strong> · sample database estate, signed in as Alex Jackson (admin). Look around freely; Admin › Appearance and statuses can be changed and reset when you reload. Saving, importing and downloads work in the deployed app.</div>}
+      {DEMO && <div className="demo-banner" role="note"><strong>Hex demo</strong> · sample database estate, signed in as Alex Jackson (admin). Look around freely; Admin › Appearance and statuses can be changed and reset when you reload. Saving, importing and downloads work in the deployed app.</div>}
       <Sidebar hidden={!menu} />
       <div className="content">
         <TopBar onMenu={() => setMenu(!menu)} />
@@ -139,7 +139,7 @@ function PageView({ record = false }) {
   const Comp = record && p.dataset ? RecordPage : p.component ? PAGES[p.component] : DatasetPage;
   return (
     <>
-      <div className="crumbs"><Link to="/">Home</Link><span>›</span><Link to={`/${a.id}`}>{a.name}</Link><span>›</span><span>{a.nav.flatMap(([, i]) => i).find(([id]) => id === page)?.[1] || page}</span></div>
+      <div className="crumbs"><Link to="/">Home</Link><span>›</span><Link to={`/${a.id}`}>{a.name}</Link><span>›</span><span>{a.nav.flatMap(([, i]) => i).find(([id]) => id === page)?.[1] || p.title.join(' ')}</span></div>
       {Comp ? <Comp area={a} page={p} pageId={page} /> : <Notice kind="error">This page isn’t built yet.</Notice>}
     </>
   );

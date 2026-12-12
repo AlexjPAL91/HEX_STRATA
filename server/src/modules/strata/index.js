@@ -1,5 +1,5 @@
-// HEX's own-database pages: a map of every table and how they link, database health,
-// data checks and the jobs and changes that touch the data. Added to the generated HEX module.
+// Hex's own-database pages: a map of every table and how they link, database health,
+// data checks and the jobs and changes that touch the data. Added to the generated Hex module.
 import { z } from 'zod';
 import { one, many } from '../../db.js';
 import { parse, forbidden, notFound } from '../../lib/errors.js';
@@ -16,16 +16,16 @@ const ROLES = ['analyst', 'dba'];
 async function guard(req) {
   if (req.user.is_admin) return;
   const acc = await accessFor(req.user);
-  if (!acc.hex) throw forbidden('HEX is off, or you haven’t been given access to it.');
-  if (!ROLES.includes(acc.hex)) throw forbidden('The pages about HEX’s own database are for HEX analysts and DBAs.');
+  if (!acc.hex) throw forbidden('Hex is off, or you haven’t been given access to it.');
+  if (!ROLES.includes(acc.hex)) throw forbidden('The pages about Hex’s own database are for Hex analysts and DBAs.');
 }
 async function member(req) {
   if (req.user.is_admin) return;
-  if (!(await accessFor(req.user)).hex) throw forbidden('HEX is off, or you haven’t been given access to it.');
+  if (!(await accessFor(req.user)).hex) throw forbidden('Hex is off, or you haven’t been given access to it.');
 }
 async function dba(req) {
   if (req.user.is_admin) return;
-  if ((await accessFor(req.user)).hex !== 'dba') throw forbidden('Loading a catalog needs the DBA role in HEX.');
+  if ((await accessFor(req.user)).hex !== 'dba') throw forbidden('Loading a catalog needs the DBA role in Hex.');
 }
 const LINKY = ['users', 'import_jobs', 'files']; // links almost every table has; hidden on the map unless asked for
 
@@ -115,8 +115,8 @@ export async function checks() {
 export async function jobsAndChanges(kind) {
   const jobs = await many('SELECT * FROM jobs ORDER BY name');
   const runs = await many(`SELECT * FROM (SELECT r.*, row_number() OVER (PARTITION BY job ORDER BY started DESC) AS n FROM job_runs r) x WHERE n <= 10 ORDER BY started DESC`);
-  const mig = (await many('SELECT id, applied_at FROM schema_migrations ORDER BY applied_at DESC, id DESC LIMIT 200')).map((m) => ({ at: m.applied_at, who: 'HEX', kind: 'structure', what: ((w) => `Database change: ${w.charAt(0).toUpperCase()}${w.slice(1)}`)(m.id.split('/')[1].replace(/\.sql$/, '').replace(/^\d+_/, '').replace(/_/g, ' ')), record: m.id, detail: 'Applied when HEX started' }));
-  const act = (await many(`SELECT a.at, coalesce(u.name, 'HEX') AS who, a.app, a.action, a.record FROM activity a LEFT JOIN users u ON u.id = a.user_id
+  const mig = (await many('SELECT id, applied_at FROM schema_migrations ORDER BY applied_at DESC, id DESC LIMIT 200')).map((m) => ({ at: m.applied_at, who: 'Hex', kind: 'structure', what: ((w) => `Database change: ${w.charAt(0).toUpperCase()}${w.slice(1)}`)(m.id.split('/')[1].replace(/\.sql$/, '').replace(/^\d+_/, '').replace(/_/g, ' ')), record: m.id, detail: 'Applied when Hex started' }));
+  const act = (await many(`SELECT a.at, coalesce(u.name, 'Hex') AS who, a.app, a.action, a.record FROM activity a LEFT JOIN users u ON u.id = a.user_id
     WHERE a.app IN ('Workflows', 'Automations', 'Scorecards') OR a.action ILIKE ANY (ARRAY['%module%', '%access%', 'Imported%', 'Undid an import%', 'Set a baseline%', 'Created an admin%'])
     ORDER BY a.at DESC LIMIT 300`)).map((a) => ({ at: a.at, who: a.who, kind: ['Workflows', 'Automations', 'Scorecards'].includes(a.app) ? 'rules' : /access|module/i.test(a.action) ? 'access' : 'data', what: a.action, record: a.record, detail: a.app }));
   const log = [...mig, ...act].filter((x) => !kind || kind === 'all' || x.kind === kind).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -125,29 +125,29 @@ export async function jobsAndChanges(kind) {
 
 async function routes(app) {
   const pre = { preHandler: guard };
-  // any HEX role can see the estate and the catalogs of other databases; HEX’s own live database needs analyst or DBA
+  // any Hex role can see the estate and the catalogs of other databases; Hex’s own live database needs analyst or DBA
   app.get('/api/strata/estate', { preHandler: member }, async () => estate());
   app.get('/api/strata/catalog-queries', { preHandler: member }, async () => CATALOG_QUERIES);
   app.get('/api/strata/map', { preHandler: member }, async (req) => {
     const db = String(req.query?.db || '').trim();
     if (!db || isAxis(db)) { await guard(req); const c = await catalog(); return { ...c, source: 'live', db: db || null, hiddenTargets: LINKY }; }
     const row = await oneRow('SELECT id, database, platform, where_, status FROM str_dbestate WHERE database = $1', [db]);
-    if (!row) throw notFound('There’s no database by that name in HEX › Databases.');
+    if (!row) throw notFound('There’s no database by that name in Hex › Databases.');
     const c = await catalogFor(db);
     return { ...(c || { at: null, source: null, areas: [], tables: [], links: [] }), db, estate: { id: row.id, platform: row.platform, where: row.where_, status: row.status }, hiddenTargets: [] };
   });
   app.post('/api/strata/estate/catalog', { preHandler: dba }, async (req) => {
     const b = parse(z.object({ database: z.string().min(1).max(200), text: z.string().max(4_500_000) }), req.body);
-    if (isAxis(b.database)) throw forbidden('HEX’s own database is read live; there’s nothing to load.');
-    if (!(await oneRow('SELECT 1 FROM str_dbestate WHERE database = $1', [b.database]))) throw notFound('Add the database under HEX › Databases first.');
+    if (isAxis(b.database)) throw forbidden('Hex’s own database is read live; there’s nothing to load.');
+    if (!(await oneRow('SELECT 1 FROM str_dbestate WHERE database = $1', [b.database]))) throw notFound('Add the database under Hex › Databases first.');
     const r = await loadCatalog(b.database, b.text, req.user.id);
-    await logActivity(req, 'HEX', `Loaded the table catalog for ${b.database}`, b.database, r);
+    await logActivity(req, 'Hex', `Loaded the table catalog for ${b.database}`, b.database, r);
     return r;
   });
   app.delete('/api/strata/estate/catalog', { preHandler: dba }, async (req) => {
     const name = String(req.query?.db || '');
     await oneRow('DELETE FROM strata_catalogs WHERE database = $1 RETURNING 1', [name]);
-    await logActivity(req, 'HEX', `Removed the loaded table catalog for ${name}`, name);
+    await logActivity(req, 'Hex', `Removed the loaded table catalog for ${name}`, name);
     return { ok: true };
   });
   app.get('/api/strata/health', pre, async () => health());
@@ -164,33 +164,33 @@ async function routes(app) {
   });
 }
 
-/** Add the database pages to the HEX module. */
+/** Add the database pages to the Hex module. */
 export function extendStrata(m) {
   if (!m) return;
   m.pages = { ...m.pages,
     [m.landing]: { ...m.pages[m.landing], component: 'StrataBedrock' },
-    dbHealth: { title: ['How the database', 'is doing'], sub: 'HEX’s own database right now: size, connections, every table with its rows, growth and last write.', component: 'StrataHealth' },
+    dbHealth: { title: ['How the database', 'is doing'], sub: 'Hex’s own database right now: size, connections, every table with its rows, growth and last write.', component: 'StrataHealth' },
     dbSchema: { title: ['How the tables', 'fit together'], sub: 'Every table in a database, grouped by the area or schema that owns it, with its keys and the tables it links to. Drag to move around; select a table for its columns and links.', component: 'StrataMap' },
     dbChecks: { title: ['Data', 'checks'], sub: 'Problems in the data itself: duplicate IDs, records outside their workflow, failed imports, unsent email and failed jobs.', component: 'StrataChecks' },
-    dbJobs: { title: ['Jobs and', 'change log'], sub: 'Every job HEX runs in the background, and every change to the database’s structure, rules and access.', component: 'StrataJobs' },
+    dbJobs: { title: ['Jobs and', 'change log'], sub: 'Every job Hex runs in the background, and every change to the database’s structure, rules and access.', component: 'StrataJobs' },
   };
   // monitoring: live status of every monitored database, its numbers and details, incidents and alert rules
   Object.assign(m.pages, {
-    monitor: { title: ['Live', 'monitoring'], sub: 'Every database HEX watches, checked on its own interval: up or down, how busy, how fast, and anything that’s crossed an alert rule.', component: 'MonitorHome' },
+    monitor: { title: ['Live', 'monitoring'], sub: 'Every database Hex watches, checked on its own interval: up or down, how busy, how fast, and anything that’s crossed an alert rule.', component: 'MonitorHome' },
     monDb: { title: ['Database', 'monitor'], sub: '', component: 'MonitorDatabase' },
     incidents: { title: ['Incidents', 'and alerts'], sub: 'Each time a database crosses an alert rule for long enough, an incident opens. It closes by itself when things are back to normal, or a DBA resolves it.', component: 'MonitorIncidents' },
     alertRules: { title: ['Alert', 'rules'], sub: 'What counts as a problem: a metric, a threshold and how long it has to last. Rules apply to every monitored database unless they name one.', component: 'MonitorRules' },
-    monTargets: { title: ['Monitored', 'databases'], sub: 'The databases HEX connects to, how, and how often. Use a read-only monitoring login; the password is encrypted and never shown again.', component: 'MonitorTargets' },
+    monTargets: { title: ['Monitored', 'databases'], sub: 'The databases Hex connects to, how, and how often. Use a read-only monitoring login; the password is encrypted and never shown again.', component: 'MonitorTargets' },
   });
   const nav = m.nav.map(([g, items]) => [g, items.filter(([id]) => id !== 'dbSchema')]).filter(([, items]) => items.length);
   nav.splice(1, 0, ['THIS APP’S DATABASE', [['dbHealth', 'Database health'], ['dbSchema', 'Table map'], ['dbChecks', 'Data checks'], ['dbJobs', 'Jobs and change log']]]);
   nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['incidents', 'Incidents'], ['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases']]]);
   nav.push(['YOU', [['notifications', 'Notifications'], ['prefs', 'Preferences']]]);
   m.nav = nav;
-  m.pages.notifications = { title: ['Your', 'notifications'], sub: 'Alerts and updates from HEX.', component: 'Notifications' };
+  m.pages.notifications = { title: ['Your', 'notifications'], sub: 'Alerts and updates from Hex.', component: 'Notifications' };
   m.pages.prefs = { title: ['Your', 'preferences'], sub: 'Light or dark, colours and layout, just for you.', component: 'Preferences' };
-  // on its own, HEX is the main area rather than an add-on module
-  Object.assign(m, { kind: 'area', order: 1, name: 'HEX' });
+  // on its own, Hex is the main area rather than an add-on module
+  Object.assign(m, { kind: 'area', order: 1, name: 'Hex' });
   const prev = m.routes;
   m.routes = async (app) => { if (prev) await prev(app); await routes(app); await lookRoutes(app); await monitorRoutes(app); };
   return m;

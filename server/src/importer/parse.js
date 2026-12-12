@@ -360,6 +360,6 @@ export async function parseFile(format, name, buffer, o = {}) {
       return { ...(await parseFile(detect(inner, b), inner, b, o)), detail: `Unzipped ${inner}` };
     }
     case 'msg': return { fields: [], rows: [], detail: 'Outlook message: stored in the Document Vault as it is.', document: true };
-    default: return { fields: [], rows: [], detail: 'HEX doesn’t recognise this format. It can be stored in the Document Vault.', document: true };
+    default: return { fields: [], rows: [], detail: 'Hex doesn’t recognise this format. It can be stored in the Document Vault.', document: true };
   }
 }

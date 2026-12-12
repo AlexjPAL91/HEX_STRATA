@@ -10,7 +10,7 @@ const LOGO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ
 
 test('the look has defaults and is readable before sign-in', async () => {
   const l = (await app.inject('/api/look')).json();
-  assert.equal(l.brand.name, 'HEX');
+  assert.equal(l.brand.name, 'Hex');
   assert.equal(l.estate.style, 'iso');
   assert.equal(l.tables.style, 'cards');
   assert.equal(l.dashboard.sections.length, 7);
@@ -32,5 +32,5 @@ test('admins change it for everyone; others cannot; bad values are refused', asy
     assert.equal((await alex.call('PUT', '/api/admin/look', bad)).status, 400);
   assert.ok((await alex.call('GET', '/api/admin/activity')).json.some((a) => a.action === 'Changed the appearance'));
   const reset = (await alex.call('DELETE', '/api/admin/look')).json;
-  assert.equal(reset.brand.name, 'HEX'); assert.equal(reset.estate.style, 'iso');
+  assert.equal(reset.brand.name, 'Hex'); assert.equal(reset.estate.style, 'iso');
 });

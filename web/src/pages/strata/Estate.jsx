@@ -6,7 +6,7 @@ import { Icon } from '../../components/icons.jsx';
 import { useLook } from '../../look.js';
 import { bytes } from './Strata.jsx';
 
-/* ---------- The estate map: every database in HEX › Databases, in the style chosen in Admin › Appearance ---------- */
+/* ---------- The estate map: every database in Hex › Databases, in the style chosen in Admin › Appearance ---------- */
 
 // isometric projection (style "iso"): floor units (gx, gy) and height z → pixels; "network" looks straight down
 const U = 30, COS = 0.866, SIN = 0.5;

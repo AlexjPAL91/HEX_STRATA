@@ -1,4 +1,4 @@
--- HEX: background jobs Axis runs, and daily statistics for the Axis database itself
+-- Hex: background jobs Axis runs, and daily statistics for the Axis database itself
 CREATE TABLE jobs (
   name        text PRIMARY KEY,
   description text NOT NULL DEFAULT '',

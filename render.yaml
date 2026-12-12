@@ -1,8 +1,8 @@
-# Render Blueprint for HEX (free plan), set up the same way as Axis.
+# Render Blueprint for Hex (free plan), set up the same way as Axis.
 # Render → New → Blueprint → pick this repository. Fill in the values marked sync: false when asked.
 services:
   - type: web
-    name: strata
+    name: hex
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
@@ -11,10 +11,13 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      # Encrypts the passwords of monitored databases (32 random bytes). Render makes one; keep it if you ever move hosts.
+      - key: MONITOR_KEY
+        generateValue: true
       # Neon connection string, e.g. postgres://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require
       - key: DATABASE_URL
         sync: false
-      # Your own sign-in. The account is created the first time HEX starts. 12+ characters, letters with numbers or symbols.
+      # Your own sign-in. The account is created the first time Hex starts. 12+ characters, letters with numbers or symbols.
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_NAME

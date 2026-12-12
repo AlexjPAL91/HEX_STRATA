@@ -1,13 +1,13 @@
--- HEX monitoring: databases HEX connects to, the metrics it collects, alert rules and incidents.
+-- Hex monitoring: databases Hex connects to, the metrics it collects, alert rules and incidents.
 
--- A monitored database. Linked to a row in HEX › Databases where there is one.
+-- A monitored database. Linked to a row in Hex › Databases where there is one.
 -- The password is encrypted with AES-256-GCM (see src/monitor/secrets.js) and never sent back to the browser.
 CREATE TABLE mon_targets (
   id            serial PRIMARY KEY,
   name          text NOT NULL UNIQUE,
   estate_id     int REFERENCES str_dbestate(id) ON DELETE SET NULL,
   engine        text NOT NULL DEFAULT 'postgres',        -- postgres (sqlserver, oracle, mysql, mongodb, snowflake to come)
-  mode          text NOT NULL DEFAULT 'direct',          -- direct: HEX connects; agent: a HEX agent inside the network sends the metrics
+  mode          text NOT NULL DEFAULT 'direct',          -- direct: Hex connects; agent: a Hex agent inside the network sends the metrics
   host          text NOT NULL DEFAULT '',
   port          int,
   dbname        text NOT NULL DEFAULT '',
@@ -107,9 +107,9 @@ CREATE TABLE mon_incident_events (
 );
 CREATE INDEX mon_incident_events_inc ON mon_incident_events (incident_id, at);
 
--- Starter rules for PostgreSQL and for every engine. Change or switch them off in HEX › Alert rules.
+-- Starter rules for PostgreSQL and for every engine. Change or switch them off in Hex › Alert rules.
 INSERT INTO mon_rules (name, metric, op, threshold, for_sec, severity, engine, note) VALUES
-  ('Database is down', 'up', '<', 1, 0, 'critical', NULL, 'HEX could not connect or run its checks.'),
+  ('Database is down', 'up', '<', 1, 0, 'critical', NULL, 'Hex could not connect or run its checks.'),
   ('Slow to respond', 'response_ms', '>', 2000, 300, 'warning', NULL, 'The monitoring checks took over 2 seconds for 5 minutes.'),
   ('Connections nearly full', 'connections_pct', '>', 85, 300, 'warning', NULL, 'Over 85% of the allowed connections in use for 5 minutes.'),
   ('Connections full', 'connections_pct', '>=', 98, 60, 'critical', NULL, 'New connections are about to be refused.'),

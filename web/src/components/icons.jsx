@@ -6,6 +6,9 @@ const P = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   logout: 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10',
   pulse: 'M3 12h4l3-7 4 14 3-7h4',
+  refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+  plus: 'M12 5v14M5 12h14',
+  copy: 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
   check: 'M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM8 12l3 3 5-6',
   approve: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6',
   calendar: 'M4 6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 10h16M8 3v4M16 3v4',
@@ -64,6 +67,8 @@ export function Icon({ name, size = 18, stroke = 1.8, style, className }) {
 
 // Menu items: the first rule whose words appear in the item's name (or id) picks its icon.
 const RULES = [
+  [/monitored databases/i, 'server'],
+  [/live monitor/i, 'pulse'],
   [/pulse|dashboard|bench|switchboard|overview|home|flow\b|desk|today/i, 'pulse'],
   [/scorecard|kpi|metric|executive/i, 'target'],
   [/task|to-?do|backlog|story|stories|sprint/i, 'check'],
@@ -110,7 +115,7 @@ export function iconFor(name = '', id = '') {
 const AREA = {
   core: ['#E9C46A', '#3D2E05', 'pulse'], vault: ['#7A4FCF', '#fff', 'file'], treasury: ['#1E6B37', '#fff', 'bank'],
   operations: ['#C2571A', '#fff', 'pulse'], talent: ['#2F6FEB', '#fff', 'users'], admin: ['#14213D', '#fff', 'cog'],
-  cadence: ['#0E7C86', '#fff', 'briefcase'], tidemark: ['#1B6E8F', '#fff', 'shield'], hex: ['#5B3FA0', '#fff', 'database'],
+  cadence: ['#0E7C86', '#fff', 'briefcase'], tidemark: ['#1B6E8F', '#fff', 'shield'], hex: ['#14B67F', '#06140F', 'database'],
   access: ['#A1361B', '#fff', 'key'], caravan: ['#8A5A00', '#fff', 'truck'], covenant: ['#7A1F57', '#fff', 'pen'],
   relay: ['#C8405E', '#fff', 'ticket'], meridian: ['#16205B', '#fff', 'target'], voyage: ['#0F766E', '#fff', 'plane'],
   bulwark: ['#4B5563', '#fff', 'shield'], almanac: ['#854D0E', '#fff', 'book'], forge: ['#B45309', '#fff', 'wrench'],

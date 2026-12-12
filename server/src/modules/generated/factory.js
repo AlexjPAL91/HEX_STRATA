@@ -1,6 +1,6 @@
 // Builds an area or module from a spec: one table per page, a dataset (table page and report) for each,
 // add-a-row and change-status support, an import target per table, a "needs attention" board, and seed data.
-// Specs live in specs/<id>.json and are generated from the HEX design prototype (see tools/generate-modules.py).
+// Specs live in specs/<id>.json and are generated from the Hex design prototype (see tools/generate-modules.py).
 import { many } from '../../db.js';
 
 const WARN = new Set(['At risk', 'Watch', 'Pending', 'Overdue', 'Due soon', 'Late', 'Needs review', 'Waiting', 'Review', 'Expiring', 'Expires soon', 'In review', 'Open', 'Behind', 'Lagging', 'Partial']);

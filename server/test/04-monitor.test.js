@@ -111,7 +111,7 @@ test('alert rules open incidents, people acknowledge, note and resolve them, and
   assert.ok(inc, 'opened'); assert.equal(inc.status, 'open'); assert.equal(inc.severity, 'critical'); assert.equal(inc.title, 'Any connection at all on Test PostgreSQL');
   assert.equal((await diego.call('GET', `/api/monitor/targets/${tid}`)).json.target.status, 'critical');
   const note = await db.one("SELECT n.title FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.email = 'morgan.lee@strata.example' AND n.link = $1", [`/hex/incidents/${inc.id}`]);
-  assert.match(note.title, /^Critical: /, 'DBAs told in HEX');
+  assert.match(note.title, /^Critical: /, 'DBAs told in Hex');
   assert.equal(await db.one("SELECT 1 AS x FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.email = 'diego.alvarez@strata.example' AND n.link = $1", [`/hex/incidents/${inc.id}`]), null, 'viewers aren’t');
 
   // a second breaching check updates the same incident rather than opening another
@@ -144,7 +144,7 @@ test('alert rules open incidents, people acknowledge, note and resolve them, and
   await morgan.call('DELETE', `/api/monitor/rules/${rule.id}`);
 });
 
-test('a database HEX can’t reach is down, opens a critical incident, and shows on the estate map', async () => {
+test('a database Hex can’t reach is down, opens a critical incident, and shows on the estate map', async () => {
   const estate = await db.one("SELECT id FROM str_dbestate WHERE database = 'TRSDB'");
   const r = (await morgan.call('POST', '/api/monitor/targets', { ...target(), name: 'Unreachable', port: 5999, estateId: estate.id })).json;
   assert.equal(r.state, 'down'); assert.ok(r.lastError);

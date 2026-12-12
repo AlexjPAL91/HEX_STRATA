@@ -8,7 +8,7 @@ import { emit, approvalHooks } from '../../core/events.js';
 
 const approvalHandler = (key) => { if (approvalHooks[key]) return approvalHooks[key]; for (const m of MODULES) if (m.approvalHandlers?.[key]) return m.approvalHandlers[key]; return null; };
 
-/** Tell someone about something, in HEX. */
+/** Tell someone about something, in Hex. */
 export async function notify(c, userId, app, title, body = '', link = '', kind = 'info') {
   await (c ? c.q : q)('INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, $2, $3, $4, $5, $6)', [userId, app, kind, title, body, link]);
 }

@@ -1,4 +1,4 @@
-// HEX monitoring: poll each monitored database on its interval, keep the numbers, and turn alert rules into incidents.
+// Hex monitoring: poll each monitored database on its interval, keep the numbers, and turn alert rules into incidents.
 import { one, many, q, tx } from '../db.js';
 import { open } from './secrets.js';
 import * as postgres from './collectors/postgres.js';
@@ -15,12 +15,13 @@ export const ENGINES = [
   { id: 'snowflake', name: 'Snowflake', ready: false, port: 443 },
 ];
 
-/** Every metric HEX knows, with how to show it. unit: ms, s, pct, bytes, n, rate */
+/** Every metric Hex knows, with how to show it. unit: ms, s, pct, bytes, n, rate */
 export const METRICS = {
-  up: { name: 'Up', unit: 'bool', group: 'Health', about: '1 when HEX could connect and run its checks, 0 when it could not.' },
-  response_ms: { name: 'Response time', unit: 'ms', group: 'Health', about: 'How long HEX took to connect and run its checks.' },
-  connections: { name: 'Connections', unit: 'n', group: 'Health', about: 'Client connections to the server.' },
-  connections_pct: { name: 'Connections used', unit: 'pct', group: 'Health', about: 'Client connections as a share of max_connections.' },
+  up: { name: 'Up', unit: 'bool', group: 'Health', about: '1 when Hex could connect and run its checks, 0 when it could not.' },
+  response_ms: { name: 'Response time', unit: 'ms', group: 'Health', about: 'How long Hex took to connect and run its checks.' },
+  connections: { name: 'Connections', unit: 'n', group: 'Health', about: 'Client connections to this database.' },
+  server_connections: { name: 'Connections to the server', unit: 'n', group: 'Health', about: 'Client connections to every database on the server.' },
+  connections_pct: { name: 'Connections used', unit: 'pct', group: 'Health', about: 'Client connections to the whole server as a share of max_connections.' },
   active_sessions: { name: 'Active sessions', unit: 'n', group: 'Queries', about: 'Sessions running a query right now.' },
   idle_in_tx: { name: 'Idle in transaction', unit: 'n', group: 'Queries', about: 'Sessions holding a transaction open while doing nothing.' },
   idle_in_tx_sec: { name: 'Longest idle transaction', unit: 's', group: 'Queries', about: 'The longest a session has sat idle inside a transaction.' },
@@ -69,7 +70,7 @@ export async function poll(id) {
   const at = new Date(), t0 = Date.now();
   let res = null, error = null;
   if (!col) error = `Monitoring for ${t.engine} isn’t built yet.`;
-  else if (t.mode !== 'direct') error = 'Waiting for its HEX agent to send metrics.';
+  else if (t.mode !== 'direct') error = 'Waiting for its Hex agent to send metrics.';
   else {
     let c = null;
     try {
@@ -85,7 +86,7 @@ export async function poll(id) {
   return { ok: !error, took, error };
 }
 
-/** Save one poll's results (from HEX itself or, later, from an agent) and evaluate the rules. */
+/** Save one poll's results (from Hex itself or, later, from an agent) and evaluate the rules. */
 export async function record(t, at, took, res, error) {
   const metrics = error ? { up: 0 } : { ...res.metrics, response_ms: took };
   await tx(async (c) => {
@@ -120,9 +121,9 @@ export async function evaluate(t, metrics, at = new Date(), error = null) {
       } else if (lasted >= r.for_sec) {
         const title = r.metric === 'up' ? `${t.name} is down` : `${r.name} on ${t.name}`;
         const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen)
-          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9) ON CONFLICT DO NOTHING RETURNING *`, [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, st.since]);
+          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9) ON CONFLICT DO NOTHING RETURNING *`, [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, at]);
         if (inc) {
-          await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'opened', $3)", [inc.id, at, describe(r, v, error)]);
+          await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'opened', $3)", [inc.id, at, describe(r, v, error) + (lasted >= 60 ? ` It had been over the limit for ${fmtDur(Math.round(lasted))}.` : '')]);
           out.opened.push(inc);
           await announce('opened', inc, t, r).catch(() => {});
         }
@@ -152,7 +153,7 @@ export function fmt(metric, v) {
   if (u === 'rate') return `${n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US')}/s`;
   return Math.round(n).toLocaleString('en-US');
 }
-const describe = (r, v, error) => (r.metric === 'up' ? `HEX couldn’t reach the database${error ? `: ${error}` : '.'}` : `${METRICS[r.metric]?.name || r.metric} is ${fmt(r.metric, v)} (rule: ${r.op} ${fmt(r.metric, r.threshold)}${r.for_sec ? ` for ${fmtDur(r.for_sec)}` : ''}).`);
+const describe = (r, v, error) => (r.metric === 'up' ? `Hex couldn’t reach the database${error ? `: ${error}` : '.'}` : `${METRICS[r.metric]?.name || r.metric} is ${fmt(r.metric, v)} (rule: ${r.op} ${fmt(r.metric, r.threshold)}${r.for_sec ? ` for ${fmtDur(r.for_sec)}` : ''}).`);
 export const fmtDur = (s) => (s >= 3600 ? `${+(s / 3600).toFixed(1)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
 
 /** The scheduler’s beat: poll every enabled direct target that is due, a few at a time. */

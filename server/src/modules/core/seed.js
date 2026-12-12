@@ -1,4 +1,4 @@
-// Sample people for HEX: admins, DBAs, analysts and viewers, with a few notifications. Loaded only with the sample data.
+// Sample people for Hex: admins, DBAs, analysts and viewers, with a few notifications. Loaded only with the sample data.
 const PEOPLE = [
   ['Alex Jackson', 'Platform admin', true, 'dba'],
   ['Morgan Lee', 'Database administrator', false, 'dba'],
@@ -26,7 +26,7 @@ export default async function seedCore(c, ctx) {
     for (const m of members) await c.q('INSERT INTO user_group_members (group_id, user_id) VALUES ($1, $2)', [row.id, U[m]]);
   }
   await c.q(`INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES
-    ($1, 'HEX', 'alert', 'MES Monterrey → PAL_DW failed last night', 'The nightly SSIS load stopped at 2:14 AM.', '/hex/dbPipes'),
-    ($1, 'HEX', 'alert', 'MES Monterrey backups are failing', 'No good backup since Sunday.', '/hex/dbBackups'),
-    ($1, 'HEX', 'info', 'Morgan Lee loaded a catalog', 'TRSDB has a new table catalog.', '/hex/dbSchema?db=TRSDB')`, [U.Alex]);
+    ($1, 'Hex', 'alert', 'MES Monterrey → PAL_DW failed last night', 'The nightly SSIS load stopped at 2:14 AM.', '/hex/dbPipes'),
+    ($1, 'Hex', 'alert', 'MES Monterrey backups are failing', 'No good backup since Sunday.', '/hex/dbBackups'),
+    ($1, 'Hex', 'info', 'Morgan Lee loaded a catalog', 'TRSDB has a new table catalog.', '/hex/dbSchema?db=TRSDB')`, [U.Alex]);
 }

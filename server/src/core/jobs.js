@@ -1,4 +1,4 @@
-// Background jobs: every scheduled piece of work HEX does runs through runJob, so HEX can show
+// Background jobs: every scheduled piece of work Hex does runs through runJob, so Hex can show
 // when it last ran, how long it took, what it did and whether it failed.
 import { one, q } from '../db.js';
 

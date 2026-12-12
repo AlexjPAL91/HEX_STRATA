@@ -1,9 +1,9 @@
-// Captures what the web app needs from a running HEX (signed in as the sample admin) into web/src/demo/snapshot.json,
+// Captures what the web app needs from a running Hex (signed in as the sample admin) into web/src/demo/snapshot.json,
 // so the demo build can be opened from a file and navigated without a server.
 // Usage: node web/demo/capture.mjs http://localhost:8091
 import fs from 'node:fs';
 const base = process.argv[2] || 'http://localhost:8080';
-const login = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'alex.jackson@strata.example', password: process.env.SEED_PASSWORD || 'HEX-demo-2026!' }) });
+const login = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'alex.jackson@strata.example', password: process.env.SEED_PASSWORD || 'Hex-demo-2026!' }) });
 const cookie = login.headers.get('set-cookie').split(';')[0];
 const H = { cookie, 'x-hex-csrf': '1', 'Content-Type': 'application/json' };
 const get = async (u) => { const r = await fetch(base + u, { headers: H }); if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); };
@@ -30,7 +30,7 @@ for (const r of lib.reports) await keep(`/api/datasets/${r.key}`);
 for (const a of me.areas) if (lib.reports.some((r) => r.area === a.id)) S.runIndex[`pack:${a.id}`] = (await post('/api/reports/run', { kind: 'pack', target: a.id })).id;
 for (const r of lib.reports) S.runIndex[`single:${r.key}`] = (await post('/api/reports/run', { kind: 'single', target: r.key })).id;
 for (const id of Object.values(S.runIndex)) S.runs[id] = await get(`/api/reports/runs/${id}`);
-S.get['/api/reports/runs'] = (await get('/api/reports/runs')).filter((r) => !Object.values(S.runIndex).includes(r.id) || r.name === 'HEX pack').slice(0, 6);
+S.get['/api/reports/runs'] = (await get('/api/reports/runs')).filter((r) => !Object.values(S.runIndex).includes(r.id) || r.name === 'Hex pack').slice(0, 6);
 S.capturedAt = new Date().toISOString();
 fs.mkdirSync(new URL('../src/demo/', import.meta.url), { recursive: true });
 fs.writeFileSync(new URL('../src/demo/snapshot.json', import.meta.url), JSON.stringify(S));

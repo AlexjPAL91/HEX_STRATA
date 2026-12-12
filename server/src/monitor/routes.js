@@ -13,13 +13,13 @@ import { CHANNELS } from './channels.js';
 const role = async (req) => (req.user.is_admin ? 'dba' : (await accessFor(req.user)).hex || null);
 const need = (roles, msg) => async (req) => {
   const r = await role(req);
-  if (!r) throw forbidden('HEX is off, or you haven’t been given access to it.');
+  if (!r) throw forbidden('Hex is off, or you haven’t been given access to it.');
   if (roles && !roles.includes(r)) throw forbidden(msg);
   req.hexRole = r;
 };
 const member = need(null);
-const analyst = need(['analyst', 'dba'], 'Sessions, locks and query text are for HEX analysts and DBAs.');
-const dba = need(['dba'], 'This needs the DBA role in HEX.');
+const analyst = need(['analyst', 'dba'], 'Sessions, locks and query text are for Hex analysts and DBAs.');
+const dba = need(['dba'], 'This needs the DBA role in Hex.');
 
 const RANGES = { '1h': [3600, 60], '6h': [6 * 3600, 300], '24h': [86400, 900], '7d': [7 * 86400, 3600], '14d': [14 * 86400, 7200] };
 const KEY = ['response_ms', 'connections', 'connections_pct', 'tps', 'cache_hit_pct', 'db_size_bytes', 'replication_lag_sec', 'active_sessions', 'blocked_sessions', 'longest_query_sec'];
@@ -184,7 +184,7 @@ export default async function monitorRoutes(app) {
     const t = await one(`INSERT INTO mon_targets (name, estate_id, engine, mode, host, port, dbname, username, secret, ssl, interval_sec, enabled, created_by)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
       [b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, await seal(b.password), b.ssl, b.interval, b.enabled, req.user.id]);
-    await logActivity(req, 'HEX', 'Started monitoring a database', b.name, { engine: b.engine, host: b.host });
+    await logActivity(req, 'Hex', 'Started monitoring a database', b.name, { engine: b.engine, host: b.host });
     if (t.enabled && t.mode === 'direct' && COLLECTORS[t.engine]) await poll(t.id).catch(() => {});
     return publicTarget(await one('SELECT * FROM mon_targets WHERE id = $1', [t.id]));
   });
@@ -198,14 +198,14 @@ export default async function monitorRoutes(app) {
     await q(`UPDATE mon_targets SET name = $2, estate_id = $3, engine = $4, mode = $5, host = $6, port = $7, dbname = $8, username = $9, secret = $10, ssl = $11,
       interval_sec = $12, enabled = $13, state = CASE WHEN $13 THEN state ELSE 'unknown' END WHERE id = $1`,
       [id, b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, secret, b.ssl, b.interval, b.enabled]);
-    await logActivity(req, 'HEX', b.enabled === old.enabled ? 'Changed a monitored database' : b.enabled ? 'Resumed monitoring a database' : 'Paused monitoring a database', b.name);
+    await logActivity(req, 'Hex', b.enabled === old.enabled ? 'Changed a monitored database' : b.enabled ? 'Resumed monitoring a database' : 'Paused monitoring a database', b.name);
     return publicTarget(await one('SELECT * FROM mon_targets WHERE id = $1', [id]));
   });
 
   app.delete('/api/monitor/targets/:id', { preHandler: dba }, async (req) => {
     const t = await one('DELETE FROM mon_targets WHERE id = $1 RETURNING name', [Number(req.params.id) || 0]);
     if (!t) throw notFound();
-    await logActivity(req, 'HEX', 'Stopped monitoring a database (its history was removed)', t.name);
+    await logActivity(req, 'Hex', 'Stopped monitoring a database (its history was removed)', t.name);
     return { ok: true };
   });
 
@@ -230,7 +230,7 @@ export default async function monitorRoutes(app) {
       : await one(`INSERT INTO mon_rules (name, metric, op, threshold, for_sec, severity, target_id, engine, enabled, note, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`, [...v, req.user.id]);
     if (!r) throw notFound();
     await q('DELETE FROM mon_rule_state WHERE rule_id = $1', [r.id]); // start timing afresh under the new terms
-    await logActivity(req, 'HEX', id ? 'Changed an alert rule' : 'Added an alert rule', r.name, { metric: r.metric, op: r.op, threshold: r.threshold });
+    await logActivity(req, 'Hex', id ? 'Changed an alert rule' : 'Added an alert rule', r.name, { metric: r.metric, op: r.op, threshold: r.threshold });
     return shapeRule(r);
   };
   app.post('/api/monitor/rules', { preHandler: dba }, async (req) => saveRule(req, null));
@@ -238,7 +238,7 @@ export default async function monitorRoutes(app) {
   app.delete('/api/monitor/rules/:id', { preHandler: dba }, async (req) => {
     const r = await one('DELETE FROM mon_rules WHERE id = $1 RETURNING name', [Number(req.params.id) || 0]);
     if (!r) throw notFound();
-    await logActivity(req, 'HEX', 'Removed an alert rule', r.name);
+    await logActivity(req, 'Hex', 'Removed an alert rule', r.name);
     return { ok: true };
   });
 
@@ -279,7 +279,7 @@ export default async function monitorRoutes(app) {
     const note = parse(z.object({ note: z.string().max(2000).default('') }), req.body || {}).note;
     await q("UPDATE mon_incidents SET status = 'acknowledged', ack_at = now(), ack_by = $2, assigned_to = coalesce(assigned_to, $2) WHERE id = $1", [i.id, req.user.id]);
     await event(i.id, req, 'acknowledged', note);
-    await logActivity(req, 'HEX', 'Acknowledged an incident', i.title);
+    await logActivity(req, 'Hex', 'Acknowledged an incident', i.title);
     return { ok: true };
   });
   app.post('/api/monitor/incidents/:id/resolve', { preHandler: dba }, async (req) => {
@@ -290,7 +290,7 @@ export default async function monitorRoutes(app) {
     // if the problem is still there, the rule opens a new incident once its time has passed again
     if (i.rule_id) await q('DELETE FROM mon_rule_state WHERE rule_id = $1 AND target_id = $2', [i.rule_id, i.target_id]);
     await event(i.id, req, 'resolved', note);
-    await logActivity(req, 'HEX', 'Resolved an incident', i.title);
+    await logActivity(req, 'Hex', 'Resolved an incident', i.title);
     return { ok: true };
   });
   app.post('/api/monitor/incidents/:id/note', { preHandler: analyst }, async (req) => {
@@ -306,15 +306,15 @@ export default async function monitorRoutes(app) {
     if (b.userId && !u) throw notFound('No such person.');
     await q('UPDATE mon_incidents SET assigned_to = $2 WHERE id = $1', [i.id, u?.id || null]);
     await event(i.id, req, 'assigned', u ? `Assigned to ${u.name}` : 'Unassigned');
-    if (u && u.id !== req.user.id) await q("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, 'HEX', 'assigned', $2, $3, $4)", [u.id, `${req.user.name} assigned you an incident`, i.title, `/hex/incidents/${i.id}`]);
+    if (u && u.id !== req.user.id) await q("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, 'Hex', 'assigned', $2, $3, $4)", [u.id, `${req.user.name} assigned you an incident`, i.title, `/hex/incidents/${i.id}`]);
     return { ok: true };
   });
 
   app.put('/api/monitor/settings', { preHandler: dba }, async (req) => {
-    if (!req.user.is_admin) throw forbidden('Only admins can change how long HEX keeps its readings.');
+    if (!req.user.is_admin) throw forbidden('Only admins can change how long Hex keeps its readings.');
     const b = parse(z.object({ retentionDays: z.coerce.number().int().min(1).max(400) }), req.body);
     await q(`INSERT INTO app_settings (key, value, updated_by) VALUES ('monitor', $1, $2) ON CONFLICT (key) DO UPDATE SET value = app_settings.value || $1, updated_at = now(), updated_by = $2`, [JSON.stringify(b), req.user.id]);
-    await logActivity(req, 'HEX', 'Changed how long monitoring readings are kept', `${b.retentionDays} days`);
+    await logActivity(req, 'Hex', 'Changed how long monitoring readings are kept', `${b.retentionDays} days`);
     return settings();
   });
 }

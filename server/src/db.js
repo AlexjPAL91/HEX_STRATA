@@ -11,6 +11,10 @@ export const pool = new pg.Pool({
   max: 20,
 });
 
+// an idle connection dropped by the server (a restart, a fail-over, Neon scaling to zero) must not take Hex down;
+// the pool opens a fresh one on the next query
+pool.on('error', (err) => { console.error('database connection lost:', err.message); });
+
 export const q = (text, params) => pool.query(text, params);
 export const one = async (text, params) => (await pool.query(text, params)).rows[0] || null;
 export const many = async (text, params) => (await pool.query(text, params)).rows;

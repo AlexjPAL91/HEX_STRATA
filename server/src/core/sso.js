@@ -1,6 +1,6 @@
 // Sign in with Microsoft (Entra ID) using OpenID Connect: authorization code flow with PKCE,
 // ID token checked against Microsoft's published keys, people matched by Entra object id or email,
-// and (optionally) Entra groups mapped to HEX areas and roles.
+// and (optionally) Entra groups mapped to Hex areas and roles.
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { q, one, many, tx } from '../db.js';
@@ -82,7 +82,7 @@ async function applyGroups(c, userId, groups) {
 }
 
 /**
- * HEX groups linked to an Entra security group (user_groups.entra_group_id) follow it: each Microsoft sign-in adds the
+ * Hex groups linked to an Entra security group (user_groups.entra_group_id) follow it: each Microsoft sign-in adds the
  * person to, or removes them from, every linked group to match the token's groups claim. With no groups claim at all
  * (the app registration isn't sending groups), linked groups are left as they are.
  */
@@ -98,7 +98,7 @@ export async function syncEntraGroups(c, userId, groups) {
   return { added, removed };
 }
 
-/** Admin › Microsoft sign-in: status, and linking HEX groups to Entra groups. */
+/** Admin › Microsoft sign-in: status, and linking Hex groups to Entra groups. */
 export async function ssoAdminRoutes(app) {
   app.get('/api/admin/microsoft', { preHandler: requireAdmin }, async () => ({
     enabled: ssoEnabled(), redirectUri: redirectUri(), tenantId: ms().tenantId || '', autoCreate: !!ms().autoCreate, passwordSignIn: ms().passwordSignIn,
@@ -108,7 +108,7 @@ export async function ssoAdminRoutes(app) {
   app.put('/api/admin/groups/:id/entra', { preHandler: requireAdmin }, async (req) => {
     const b = parse(z.object({ entra_group_id: z.string().trim().regex(/^[0-9a-fA-F-]{36}$/, 'Paste the group’s Object ID from Entra (a GUID).').nullable() }), req.body);
     const g = await one('UPDATE user_groups SET entra_group_id = $2 WHERE id = $1 RETURNING id, name, entra_group_id', [req.params.id, b.entra_group_id ? b.entra_group_id.toLowerCase() : null]).catch((e) => {
-      if (e.code === '23505') throw badRequest('That Entra group is already linked to another HEX group.'); throw e; });
+      if (e.code === '23505') throw badRequest('That Entra group is already linked to another Hex group.'); throw e; });
     if (!g) throw badRequest('That group doesn’t exist.');
     await logActivity(req, 'Admin', g.entra_group_id ? 'Linked group to Entra' : 'Unlinked group from Entra', g.name, { entra_group_id: g.entra_group_id });
     return g;
@@ -145,14 +145,14 @@ export default async function ssoRoutes(app) {
       const c = await verifyIdToken(tok.id_token, st.nonce);
       const email = String(c.email || c.preferred_username || '').toLowerCase();
       if (!email || !c.oid) return fail('Microsoft didn’t share an email address for this account.');
-      if (ms().allowedDomains.length && !ms().allowedDomains.includes(email.split('@')[1])) return fail('Accounts from that domain can’t sign in to HEX.');
+      if (ms().allowedDomains.length && !ms().allowedDomains.includes(email.split('@')[1])) return fail('Accounts from that domain can’t sign in to Hex.');
       const user = await tx(async (cl) => {
         let u = await cl.one('SELECT * FROM users WHERE entra_oid = $1', [c.oid]) || await cl.one('SELECT * FROM users WHERE lower(email) = $1', [email]);
         if (!u) {
-          if (!ms().autoCreate) throw forbidden('You don’t have an HEX account yet. Ask an admin to invite you.');
+          if (!ms().autoCreate) throw forbidden('You don’t have an Hex account yet. Ask an admin to invite you.');
           u = await cl.one(`INSERT INTO users (email, name, status, entra_oid, auth_source) VALUES ($1, $2, 'active', $3, 'microsoft') RETURNING *`, [email, c.name || email, c.oid]);
         } else {
-          if (u.status === 'suspended') throw forbidden('Your HEX account is suspended.');
+          if (u.status === 'suspended') throw forbidden('Your Hex account is suspended.');
           u = await cl.one(`UPDATE users SET entra_oid = $2, auth_source = 'microsoft', status = CASE WHEN status IN ('invited', 'needs_reset') THEN 'active' ELSE status END, name = CASE WHEN name = email THEN $3 ELSE name END WHERE id = $1 RETURNING *`, [u.id, c.oid, c.name || u.name]);
         }
         await applyGroups(cl, u.id, c.groups);

@@ -1,6 +1,6 @@
-// HEX's estate map: every database in HEX › Databases, grouped by where it runs, with the pipelines between them,
+// Hex's estate map: every database in Hex › Databases, grouped by where it runs, with the pipelines between them,
 // its backups and its table catalog. The map grows as rows are added to the Databases page.
-// Catalogs: HEX's own database is read live; others come from a catalog a DBA loaded, or from the sample data.
+// Catalogs: Hex's own database is read live; others come from a catalog a DBA loaded, or from the sample data.
 import Papa from 'papaparse';
 import { many, one, q } from '../../db.js';
 import { badRequest } from '../../lib/errors.js';
@@ -30,7 +30,7 @@ export function zoneOf(where) {
   return w.split(/[,+(]/)[0].trim();
 }
 
-/** The live database is this app's own: the estate row whose name starts with "HEX". */
+/** The live database is this app's own: the estate row whose name starts with "Hex". */
 export const isAxis = (name) => /^(hex|strata)\b/i.test(String(name || '').trim());
 
 /** "MES Monterrey → PAL_DW" → { from, to, both }; null if the name has no arrow. */

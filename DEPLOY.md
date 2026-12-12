@@ -1,10 +1,10 @@
-# Deploying HEX
+# Deploying Hex
 
 ## What you need
 
 - A Linux host or container platform with Docker (2 vCPU, 4 GB RAM is plenty to start; add memory if many people import large spreadsheets).
 - PostgreSQL 14 or newer. The bundled `db` service is fine for one server; a managed database (Azure Database for PostgreSQL, Amazon RDS, Cloud SQL) is better for production because of backups and failover.
-- HTTPS in front of HEX (a load balancer, Azure Front Door, nginx, Caddy, Traefik).
+- HTTPS in front of Hex (a load balancer, Azure Front Door, nginx, Caddy, Traefik).
 - An SMTP account for invites, password resets and scheduled reports.
 
 ## First start
@@ -16,7 +16,7 @@
 
 ## HTTPS
 
-HEX listens on port 8080 over plain HTTP and trusts `X-Forwarded-*` headers from your proxy. Example Caddyfile:
+Hex listens on port 8080 over plain HTTP and trusts `X-Forwarded-*` headers from your proxy. Example Caddyfile:
 
 ```
 strata.your-company.com {
@@ -36,7 +36,7 @@ Uploads, imported documents and report outputs are stored under `STORAGE_DIR` (t
 
 ## Optional file readers
 
-The image includes LibreOffice (older Office formats) and Tesseract with Poppler (scanned PDFs and images). To build a smaller image without them, set `OFFICE=0` and/or `OCR=0` in `.env`; HEX then explains in the import screen which formats need them. `OCR_URL` can point at an external OCR service instead.
+The image includes LibreOffice (older Office formats) and Tesseract with Poppler (scanned PDFs and images). To build a smaller image without them, set `OFFICE=0` and/or `OCR=0` in `.env`; Hex then explains in the import screen which formats need them. `OCR_URL` can point at an external OCR service instead.
 
 ## Backups
 
@@ -63,7 +63,7 @@ Point every server at the same database and the same storage. The report schedul
 ## Microsoft sign-in and automations
 
 - Sign in with Microsoft: [docs/MICROSOFT-SIGN-IN.md](docs/MICROSOFT-SIGN-IN.md).
-- Automations run in the server; date-based rules are checked every `SCHEDULER_INTERVAL_SEC` and fire once per record per day. On Render's free plan they only run while HEX is awake (the UptimeRobot ping keeps it awake).
+- Automations run in the server; date-based rules are checked every `SCHEDULER_INTERVAL_SEC` and fire once per record per day. On Render's free plan they only run while Hex is awake (the UptimeRobot ping keeps it awake).
 
 ## Health
 

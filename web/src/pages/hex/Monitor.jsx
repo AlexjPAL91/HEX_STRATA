@@ -1,0 +1,511 @@
+// Hex monitoring pages: live overview, one database's monitor, incidents, alert rules and monitored databases.
+import { useEffect, useMemo, useState } from 'react';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { api } from '../../api.js';
+import { Hero, Card, Stats, Tabs, Notice, Field, Loading, useLoad } from '../../components/ui.jsx';
+import { Icon } from '../../components/icons.jsx';
+import { dateTime, when } from '../../format.js';
+import { LineChart, Spark, fmtUnit } from './charts.jsx';
+
+export const STATUS = { ok: ['good', 'Up'], warning: ['warn', 'Alert open'], critical: ['bad', 'Critical alert'], down: ['bad', 'Down'], paused: ['neutral', 'Paused'], unknown: ['neutral', 'Waiting for first check'] };
+const SEV = { critical: ['bad', 'Critical'], warning: ['warn', 'Warning'], info: ['info', 'Info'] };
+const IST = { open: ['bad', 'Open'], acknowledged: ['warn', 'Acknowledged'], resolved: ['good', 'Resolved'] };
+const Pill = ({ m, k }) => (m[k] ? <span className={`pill ${m[k][0]}`}>{m[k][1]}</span> : null);
+const ago = (v) => { if (!v) return '—'; const s = (Date.now() - new Date(v).getTime()) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : when(v); };
+const dur = (a, b) => { const s = ((b ? new Date(b) : new Date()) - new Date(a)) / 1000; return s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : s < 86400 ? `${(s / 3600).toFixed(1)} h` : `${(s / 86400).toFixed(1)} days`; };
+const ERR = (e) => <Notice kind="error">{e.message}</Notice>;
+
+/** Monitoring meta (engines, metrics, the person's role), loaded once per page. */
+function useMeta() { return useLoad(() => api.get('/api/monitor/meta'))[0]; }
+const fmtM = (meta, metric, v) => fmtUnit(meta?.metrics[metric]?.unit, v);
+/** Reload every `sec` seconds while the page is open. */
+function useEvery(sec, fn) { useEffect(() => { const t = setInterval(fn, sec * 1000); return () => clearInterval(t); }, [sec, fn]); }
+
+/* ---------- Live monitoring (overview) ---------- */
+export function MonitorHome({ page }) {
+  const meta = useMeta();
+  const [o, reload, err] = useLoad(() => api.get('/api/monitor/overview'));
+  useEvery(30, reload);
+  if (err) return ERR(err);
+  if (!o || !meta) return <Loading />;
+  const dba = meta.role === 'dba';
+  const t = o.tally;
+  return (
+    <div className="mh" style={{ '--m': 'var(--link)' }}>
+      <Hero eyebrow="Hex · Monitoring" title={page.title} sub={page.sub}>
+        <button className="btn" onClick={reload}><Icon name="refresh" size={16} />Refresh</button>
+        {dba && <Link className="btn primary" to="/hex/monTargets?add=1"><Icon name="plus" size={16} />Monitor a database</Link>}
+      </Hero>
+      {!o.targets.length ? <GetStarted dba={dba} /> : <>
+        <div className="mh-tiles">
+          <Tile icon="database" label="Monitored" value={t.monitored} sub={`${t.ok} up${t.paused ? ` · ${t.paused} paused` : ''}`} />
+          <Tile icon="alert" tone="bad" label="Down" value={t.down} sub={t.down ? 'can’t be reached' : 'all reachable'} />
+          <Tile icon="alert" tone="bad" label="Critical alerts" value={o.incidents.filter((i) => i.severity === 'critical').length} sub={((n) => `on ${n} ${n === 1 ? 'database' : 'databases'}`)(new Set(o.incidents.filter((i) => i.severity === 'critical').map((i) => i.target.id)).size)} to="/hex/incidents" />
+          <Tile icon="clock" tone="warn" label="Warnings" value={o.incidents.filter((i) => i.severity === 'warning').length} sub={((n) => `on ${n} ${n === 1 ? 'database' : 'databases'}`)(new Set(o.incidents.filter((i) => i.severity === 'warning').map((i) => i.target.id)).size)} to="/hex/incidents" />
+        </div>
+        <div className="hx-cards">
+          {o.targets.map((d) => <TargetCard key={d.id} d={d} meta={meta} />)}
+        </div>
+        <div className="grid2">
+          <Card title="Open incidents" sub={o.incidents.length ? `${o.incidents.length} open or acknowledged` : ''} end={<Link className="link" to="/hex/incidents">All incidents →</Link>}>
+            <IncidentList items={o.incidents} empty="Nothing open. Every monitored database is within its alert rules." />
+          </Card>
+          <Card title="Cleared in the last 7 days" end={<Link className="link" to="/hex/incidents?status=resolved">History →</Link>}>
+            <IncidentList items={o.recent} empty="No incidents in the last 7 days." />
+          </Card>
+        </div>
+      </>}
+    </div>
+  );
+}
+
+function Tile({ icon, tone = '', label, value, sub, to }) {
+  const body = <><span className={`mh-tico ${tone}`}><Icon name={icon} size={20} /></span><span><span className="muted">{label}</span><strong>{value}</strong><span className="muted">{sub}</span></span></>;
+  return to ? <Link className="mh-tile" to={to}>{body}</Link> : <div className="mh-tile">{body}</div>;
+}
+
+function TargetCard({ d, meta }) {
+  const L = d.latest;
+  const kv = [['Response', fmtM(meta, 'response_ms', L.response_ms)], ['Connections', L.connections_pct === null ? '—' : `${fmtM(meta, 'connections_pct', L.connections_pct)}`],
+    ['Transactions', fmtM(meta, 'tps', L.tps)], ['Cache hits', fmtM(meta, 'cache_hit_pct', L.cache_hit_pct)]];
+  return (
+    <Link className={`hx-card st-${d.status}`} to={`/hex/monDb/${d.id}`}>
+      <span className="hx-card-top"><span className={`hx-led ${d.status}`} aria-hidden="true" /><strong>{d.name}</strong><Pill m={STATUS} k={d.status} /></span>
+      <span className="muted hx-card-sub">{meta.engines.find((e) => e.id === d.engine)?.name}{d.estate?.where ? ` · ${d.estate.where}` : d.host ? ` · ${d.host}` : ''}</span>
+      {d.status === 'down' ? <span className="hx-err">{d.lastError || 'Not reachable'}</span> : <span className="hx-kv">{kv.map(([k, v]) => <span key={k}><span className="muted">{k}</span><strong>{v}</strong></span>)}</span>}
+      <span className="hx-card-foot">
+        <Spark values={d.spark.response_ms} label={`Response time over the last hour for ${d.name}`} />
+        <span className="muted">{d.open.critical + d.open.warning ? <span className="hx-open">{d.open.critical ? `${d.open.critical} critical` : ''}{d.open.critical && d.open.warning ? ' · ' : ''}{d.open.warning ? `${d.open.warning} warning` : ''}</span> : `Checked ${ago(d.lastPoll)}`}</span>
+      </span>
+    </Link>
+  );
+}
+
+function GetStarted({ dba }) {
+  return (
+    <Card title="Nothing is monitored yet">
+      <p style={{ margin: 0 }}>Hex connects to each database with a read-only login, checks it every minute, keeps the readings and opens an incident when something crosses an alert rule.</p>
+      <ol className="hx-steps">
+        <li><strong>Create a monitoring login</strong> on the database. Hex gives you the script: it only needs read access to the statistics views.</li>
+        <li><strong>Add the database</strong> under Monitored databases, test the connection, and save.</li>
+        <li><strong>Adjust the alert rules</strong> if the starter set doesn’t fit. They apply to every database unless a rule names one.</li>
+      </ol>
+      {dba ? <div><Link className="btn primary" to="/hex/monTargets?add=1"><Icon name="plus" size={16} />Monitor a database</Link></div>
+        : <p className="muted" style={{ margin: 0 }}>A Hex DBA adds databases to monitor.</p>}
+      <p className="muted" style={{ margin: 0 }}>PostgreSQL is ready now. SQL Server, Oracle, MySQL, MongoDB and Snowflake follow, with an agent for databases Hex can’t reach directly.</p>
+    </Card>
+  );
+}
+
+function IncidentList({ items, empty }) {
+  if (!items.length) return <p className="empty">{empty}</p>;
+  return <div className="mh-list">{items.map((i) => (
+    <Link key={i.id} to={`/hex/incidents/${i.id}`} className="mh-item"><span className={`mh-dot ${i.severity === 'critical' ? 'bad' : i.severity === 'warning' ? 'warn' : ''}`} aria-hidden="true" />
+      <span className="mh-main"><span className="mh-title">{i.title}</span><span className="mh-meta">{i.status === 'resolved' ? `Lasted ${dur(i.openedAt, i.resolved.at)} · ${i.resolved.auto ? 'cleared by itself' : `resolved by ${i.resolved.by}`}` : `${i.metricName} ${i.valueText} · for ${dur(i.openedAt)}${i.ack ? ` · ${i.ack.by} has it` : ''}`}</span></span>
+      <Pill m={i.status === 'resolved' ? IST : SEV} k={i.status === 'resolved' ? 'resolved' : i.severity} /></Link>))}</div>;
+}
+
+/* ---------- One database ---------- */
+const CHARTS = [
+  ['response_ms', 'Response time'], ['connections_pct', 'Connections used'], ['tps', 'Transactions per second'], ['cache_hit_pct', 'Cache hit ratio'],
+  ['active_sessions', 'Active sessions'], ['blocked_sessions', 'Blocked sessions'], ['longest_query_sec', 'Longest running query'], ['rows_written_per_sec', 'Rows written per second'],
+  ['db_size_bytes', 'Database size'], ['replication_lag_sec', 'Replication lag'], ['temp_bytes_per_sec', 'Temp files written'], ['xid_age_pct', 'Transaction ID age'],
+];
+
+export function MonitorDatabase() {
+  const { rowId } = useParams();
+  const meta = useMeta();
+  const [d, reload, err] = useLoad(() => api.get(`/api/monitor/targets/${rowId}`), [rowId]);
+  const [tab, setTab] = useState('overview');
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  useEvery(Math.max(30, d?.target.interval || 60), reload);
+  if (!rowId) return <Navigate to="/hex/monitor" replace />;
+  if (err) return ERR(err);
+  if (!d || !meta) return <Loading />;
+  const T = d.target, dba = meta.role === 'dba', deep = meta.role !== 'viewer';
+  const check = async () => { setBusy(true); setMsg(null); try { const r = await api.post(`/api/monitor/targets/${T.id}/poll`); setMsg(r.ok ? ['ok', `Checked in ${r.took} ms.`] : ['error', r.error]); reload(); } catch (e) { setMsg(['error', e.message]); } setBusy(false); };
+  const live = d.incidents.filter((i) => i.status !== 'resolved');
+  const tabs = [{ id: 'overview', name: 'Overview' }, ...(deep ? [{ id: 'queries', name: 'Top queries' }, { id: 'sessions', name: 'Sessions and locks', count: d.latest.blocked_sessions || undefined }] : []),
+    { id: 'backups', name: 'Backups and replication' }, { id: 'alerts', name: 'Alerts', count: live.length || undefined }];
+  return (
+    <>
+      <Hero eyebrow={`Hex · ${meta.engines.find((e) => e.id === T.engine)?.name || T.engine}${d.estate ? ` · ${d.estate.where}` : ''}`} title={[T.name, '']} sub={d.estate?.runs || (T.host ? `${T.host}${T.port ? ':' + T.port : ''} / ${T.dbname}` : '')}>
+        {dba && <button className="btn" onClick={check} disabled={busy}><Icon name="refresh" size={16} />{busy ? 'Checking…' : 'Check now'}</button>}
+        {d.estate && <Link className="btn" to={`/hex/dbEstate/${d.estate.id}`}>Estate record</Link>}
+        {dba && <Link className="btn" to={`/hex/monTargets?edit=${T.id}`}>Settings</Link>}
+      </Hero>
+      <div className="hx-statusbar">
+        <span className={`hx-led big ${T.status}`} aria-hidden="true" /><Pill m={STATUS} k={T.status} />
+        <span className="muted">{T.lastPoll ? `Checked ${ago(T.lastPoll)} · every ${T.interval >= 60 ? `${T.interval / 60} min` : `${T.interval} s`}` : 'Not checked yet'}{T.took ? ` · took ${T.took} ms` : ''}</span>
+        {T.status === 'down' && <span className="hx-err">{T.lastError}{T.lastOk ? ` · last reached ${ago(T.lastOk)}` : ''}</span>}
+        {live.length > 0 && <span style={{ marginLeft: 'auto' }}>{live.slice(0, 3).map((i) => <Link key={i.id} to={`/hex/incidents/${i.id}`} className={`pill ${SEV[i.severity][0]}`} style={{ marginLeft: 6 }}>{i.title.replace(` on ${T.name}`, '')}</Link>)}</span>}
+      </div>
+      {msg && <Notice kind={msg[0]}>{msg[1]}</Notice>}
+      <Tabs label="Sections" value={tab} onChange={setTab} items={tabs} />
+      {tab === 'overview' && <Overview d={d} meta={meta} />}
+      {tab === 'queries' && <Queries id={T.id} />}
+      {tab === 'sessions' && <Sessions id={T.id} />}
+      {tab === 'backups' && <Backups id={T.id} d={d} meta={meta} />}
+      {tab === 'alerts' && <Alerts d={d} dba={dba} />}
+    </>
+  );
+}
+
+function Overview({ d, meta }) {
+  const T = d.target, L = d.latest, I = d.info;
+  const [range, setRange] = useState('1h');
+  const shown = CHARTS.filter(([m]) => m !== 'replication_lag_sec' || L.replication_lag_sec !== undefined);
+  const [s, reload] = useLoad(() => api.get(`/api/monitor/targets/${T.id}/series?range=${range}&metrics=${shown.map((c) => c[0]).join(',')}`), [T.id, range, shown.length]);
+  useEvery(60, reload);
+  // the strictest live rule for each metric, drawn as the alert line
+  const thr = useMemo(() => { const o = {}; for (const r of d.rules) if (r.enabled && r.op.startsWith('>') && (o[r.metric] === undefined || r.threshold < o[r.metric])) o[r.metric] = r.threshold; return o; }, [d.rules]);
+  return (
+    <>
+      <Stats items={[
+        { k: 'RESPONSE', v: fmtM(meta, 'response_ms', L.response_ms), s: 'to connect and run the checks' },
+        { k: 'CONNECTIONS', v: L.connections === undefined ? '—' : `${L.server_connections ?? L.connections} of ${I?.maxConnections ?? '?'}`, s: `${L.connections ?? 0} to this database · ${fmtM(meta, 'active_sessions', L.active_sessions)} running a query` },
+        { k: 'TRANSACTIONS', v: fmtM(meta, 'tps', L.tps), s: `${fmtM(meta, 'rows_written_per_sec', L.rows_written_per_sec)} rows written` },
+        { k: 'CACHE HITS', v: fmtM(meta, 'cache_hit_pct', L.cache_hit_pct), s: 'reads served from memory' },
+        { k: 'SIZE', v: fmtM(meta, 'db_size_bytes', L.db_size_bytes), s: I ? `${I.role === 'replica' ? 'Replica' : 'Primary'} · ${I.version}` : '' },
+      ]} />
+      <Card title="Over time" sub="Each chart is one reading; the dashed line is the alert rule" end={<Tabs label="Period" value={range} onChange={setRange} items={meta.ranges.map((r) => ({ id: r, name: r }))} />}>
+        {!s ? <Loading /> : <div className="hx-grid">{shown.map(([m, name]) => (
+          <div key={m} className="hx-panel"><div className="hx-panel-head"><strong>{name}</strong><span className="muted">{fmtM(meta, m, L[m])}</span></div>
+            <LineChart points={s.series[m]} from={s.from} to={s.to} step={s.step} unit={meta.metrics[m].unit} threshold={thr[m] ?? null} label={name} max={m.endsWith('_pct') && m !== 'xid_age_pct' ? 100 : null} height={140} /></div>))}</div>}
+      </Card>
+      {I && <Card title="Server">
+        <div className="strata-mini" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>{[['Version', I.version], ['Role', I.role === 'replica' ? 'Replica (read-only)' : 'Primary'], ['Running since', dateTime(I.started)],
+          ['Max connections', I.maxConnections], ['Shared buffers', I.sharedBuffers], ['WAL archiving', I.archiveMode], ['Top queries', I.pgStatStatements ? 'On (pg_stat_statements)' : 'Off'],
+          ['Waiting on', Object.keys(I.waits || {}).length ? Object.entries(I.waits).map(([k, v]) => `${k} ${v}`).join(', ') : 'Nothing']].map(([k, v]) => <div key={k}><span className="muted">{k}</span><strong style={{ wordBreak: 'break-word' }}>{v}</strong></div>)}</div>
+      </Card>}
+    </>
+  );
+}
+
+function useDetail(id, kind) {
+  const [r, reload, err] = useLoad(() => api.get(`/api/monitor/targets/${id}/detail/${kind}`), [id, kind]);
+  useEvery(60, reload);
+  return [r, err];
+}
+const Taken = ({ at }) => <span className="muted">{at ? `As of ${ago(at)}` : ''}</span>;
+
+function Queries({ id }) {
+  const [r, err] = useDetail(id, 'queries');
+  const [open, setOpen] = useState(null), [by, setBy] = useState('recent');
+  if (err) return ERR(err);
+  if (!r) return <Loading />;
+  const q = r.data;
+  if (!q) return <Card><p className="empty">No details yet. They appear after the first successful check.</p></Card>;
+  if (!q.available) return <Card title="Top queries are off for this database">
+    <p style={{ margin: 0 }}>{q.reason === 'preload' ? 'The pg_stat_statements library isn’t loaded on this server. Add it to shared_preload_libraries (most cloud providers have it on already), restart, then create the extension:' : 'The pg_stat_statements library is loaded but the extension isn’t created in this database. Run, as an admin:'}</p>
+    <pre className="hx-code">CREATE EXTENSION IF NOT EXISTS pg_stat_statements;</pre></Card>;
+  const items = [...q.items].sort((a, b) => by === 'recent' ? (b.recent?.ms || 0) - (a.recent?.ms || 0) || b.totalMs - a.totalMs : by === 'mean' ? b.meanMs - a.meanMs : by === 'calls' ? b.calls - a.calls : b.totalMs - a.totalMs);
+  const ms = (v) => fmtUnit('ms', v);
+  return (
+    <Card title="Top queries" sub={q.window ? `Time spent since the check ${Math.round(q.window / 60) || 1} min before, and since statistics were last reset` : 'Totals since statistics were last reset; recent figures fill in from the next check'}
+      end={<span className="tabs"><Taken at={r.at} /><Tabs label="Sort by" value={by} onChange={setBy} items={[{ id: 'recent', name: 'Recent time' }, { id: 'total', name: 'Total time' }, { id: 'mean', name: 'Slowest each' }, { id: 'calls', name: 'Most calls' }]} /></span>}>
+      <div className="table-wrap" style={{ maxHeight: 640 }}><table className="data">
+        <thead><tr><th>Query</th><th className="num">Recent time</th><th className="num">Recent calls</th><th className="num">Each, on average</th><th className="num">Calls, all time</th><th className="num">Time, all time</th><th className="num">Rows</th><th className="num">From memory</th></tr></thead>
+        <tbody>{items.map((x) => <tr key={x.id} onClick={() => setOpen(open === x.id ? null : x.id)} style={{ cursor: 'pointer' }}>
+          <td style={{ maxWidth: 360 }}><code className={`hx-sql ${open === x.id ? 'open' : ''}`}>{x.query}</code></td>
+          <td className="num">{x.recent ? ms(x.recent.ms) : '—'}</td><td className="num">{x.recent ? x.recent.calls.toLocaleString('en-US') : '—'}</td>
+          <td className="num">{ms(x.meanMs)}</td><td className="num">{x.calls.toLocaleString('en-US')}</td><td className="num">{ms(x.totalMs)}</td><td className="num">{x.rows.toLocaleString('en-US')}</td>
+          <td className="num">{x.hitPct === null ? '—' : fmtUnit('pct', x.hitPct)}</td></tr>)}
+          {!items.length && <tr><td colSpan={8} className="muted">No queries recorded yet.</td></tr>}</tbody></table></div>
+      <span className="muted" style={{ fontSize: 12 }}>Select a query to see all of it. Values in queries are replaced with $1, $2… by PostgreSQL, so no data shows here.</span>
+    </Card>
+  );
+}
+
+function Sessions({ id }) {
+  const [r, err] = useDetail(id, 'sessions');
+  const [l] = useDetail(id, 'locks');
+  const [f, setF] = useState('active'), [q, setQ] = useState('');
+  if (err) return ERR(err);
+  if (!r) return <Loading />;
+  const items = (r.data?.items || []).filter((s) => (f === 'all' || (f === 'active' ? s.state === 'active' : f === 'idle_tx' ? /transaction/.test(s.state || '') : s.blockedBy.length)) && (!q || JSON.stringify(s).toLowerCase().includes(q.toLowerCase())));
+  const L = l?.data;
+  const sec = (v) => (v === null || v === undefined ? '—' : fmtUnit('s', v));
+  return (
+    <>
+      {L && (L.blocked.length > 0 ? <Card title="Blocking" sub={`${L.blocked.length} ${L.blocked.length === 1 ? 'session is' : 'sessions are'} waiting on locks`} end={<Taken at={l.at} />}>
+        <div className="table-wrap"><table className="data"><thead><tr><th>Holding the lock</th><th>User · app</th><th>State</th><th className="num">Transaction open</th><th className="num">Blocking</th><th>Its last query</th></tr></thead>
+          <tbody>{L.blockers.map((b) => <tr key={b.pid}><td><strong className="mono">{b.pid}</strong>{b.root && <span className="pill bad" style={{ marginLeft: 6 }}>Head of the chain</span>}</td><td>{b.user}{b.app ? ` · ${b.app}` : ''}</td><td>{b.state}</td>
+            <td className="num">{sec(b.xactSec)}</td><td className="num">{b.blocking}</td><td style={{ maxWidth: 420 }}><code className="hx-sql">{b.query}</code></td></tr>)}</tbody></table></div>
+        <span className="muted" style={{ fontSize: 12 }}>The session at the head of the chain is the one to look at: ending it (pg_terminate_backend) frees everyone behind it. Hex’s monitoring login can’t do that; a DBA does it on the database.</span>
+      </Card> : <Notice kind="ok">No session is waiting on another session’s locks.</Notice>)}
+      <Card title="Sessions" sub={`${r.data?.total ?? 0} client connections`} end={<span className="tabs"><Taken at={r.at} />
+        <Tabs label="Show" value={f} onChange={setF} items={[{ id: 'active', name: 'Running' }, { id: 'idle_tx', name: 'Idle in transaction' }, { id: 'blocked', name: 'Waiting on locks' }, { id: 'all', name: 'All' }]} />
+        <input className="input" placeholder="Find" aria-label="Find a session" value={q} onChange={(e) => setQ(e.target.value)} style={{ height: 34, width: 150 }} /></span>}>
+        <div className="table-wrap" style={{ maxHeight: 560 }}><table className="data"><thead><tr><th>PID</th><th>User</th><th>App · client</th><th>State</th><th className="num">Query running</th><th className="num">Transaction open</th><th>Waiting on</th><th>Query</th></tr></thead>
+          <tbody>{items.map((s) => <tr key={s.pid}><td className="mono">{s.pid}</td><td>{s.user}</td><td>{s.app || '—'}{s.client ? <div className="muted" style={{ fontSize: 12 }}>{s.client}</div> : null}</td>
+            <td><span className={`pill ${s.state === 'active' ? 'info' : /transaction/.test(s.state || '') ? 'warn' : 'neutral'}`}>{s.state || '—'}</span></td>
+            <td className="num">{s.state === 'active' ? sec(s.querySec) : '—'}</td><td className="num">{sec(s.xactSec)}</td>
+            <td>{s.blockedBy.length ? <span className="pill bad">PID {s.blockedBy.join(', ')}</span> : s.wait || '—'}</td><td style={{ maxWidth: 420 }}><code className="hx-sql">{s.query}</code></td></tr>)}
+            {!items.length && <tr><td colSpan={8} className="muted">No sessions match.</td></tr>}</tbody></table></div>
+      </Card>
+    </>
+  );
+}
+
+function Backups({ id, d, meta }) {
+  const [r] = useDetail(id, 'replication');
+  const [b] = useDetail(id, 'backups');
+  const L = d.latest, rep = r?.data, bk = b?.data, a = bk?.archiver;
+  const rec = d.backupRecord;
+  return (
+    <>
+      <div className="grid2">
+        <Card title="WAL archiving" sub="What point-in-time recovery depends on" end={<Taken at={b?.at} />}>
+          {!bk ? <Loading /> : bk.archiveMode === 'off' ? <p style={{ margin: 0 }}>Archiving is <strong>off</strong> on this server. That’s normal on managed services that back up for you (Neon, RDS, Azure, Cloud SQL); check their console for backup status. On your own servers, it means you can only restore to the last full backup.</p>
+            : <div className="est-kv">
+              <span>Archiving</span><span><span className={`pill ${L.archive_failures > 0 ? 'bad' : 'good'}`}>{L.archive_failures > 0 ? 'Failing' : 'On'}</span></span>
+              <span>Last archived</span><span>{a.last_archived_time ? `${ago(a.last_archived_time)} · ${a.last_archived_wal}` : 'Nothing yet'}</span>
+              <span>Files archived</span><span>{(a.archived ?? 0).toLocaleString('en-US')}</span>
+              <span>Failures</span><span>{a.failed ? `${a.failed} · last ${ago(a.last_failed_time)} (${a.last_failed_wal})` : 'None'}</span>
+            </div>}
+        </Card>
+        <Card title="Backups and recovery record" sub="From Hex › Backups and recovery">
+          {rec ? <div className="est-kv"><span>Status</span><span><span className="pill neutral">{rec.status}</span></span><span>Method</span><span>{rec.backup_method}</span><span>Last backup</span><span>{rec.last_backup}</span>
+            <span>RPO target / actual</span><span>{rec.rpo_target_actual}</span><span>RTO target</span><span>{rec.rto_target}</span><span>Last restore test</span><span>{rec.last_restore_test}</span></div>
+            : <p className="muted" style={{ margin: 0 }}>{d.estate ? `${d.estate.name} has no row under Backups and recovery yet.` : 'Link this monitored database to a row in Hex › Databases to see its backup record here.'}</p>}
+          {rec && <Link className="link" to={`/hex/dbBackups/${rec.id}`}>Open the record →</Link>}
+        </Card>
+      </div>
+      <Card title="Replication" sub={rep ? (rep.role === 'replica' ? 'This server is a replica' : `${rep.standbys.length} ${rep.standbys.length === 1 ? 'replica' : 'replicas'} connected`) : ''} end={<Taken at={r?.at} />}>
+        {!rep ? <Loading /> : rep.role === 'replica' ? <div className="est-kv"><span>Behind the primary</span><span><strong>{fmtM(meta, 'replication_lag_sec', L.replication_lag_sec)}</strong></span>
+          <span>Receiving from</span><span>{rep.replica?.upstream || '—'} ({rep.replica?.receiver || 'not streaming'})</span><span>Received / replayed</span><span className="mono">{rep.replica?.received} / {rep.replica?.replayed}</span></div>
+          : rep.standbys.length ? <div className="table-wrap"><table className="data"><thead><tr><th>Replica</th><th>Address</th><th>State</th><th>Sync</th><th className="num">Write lag</th><th className="num">Replay lag</th><th className="num">Behind</th></tr></thead>
+            <tbody>{rep.standbys.map((s, i) => <tr key={i}><td>{s.name || '—'}</td><td>{s.client || '—'}</td><td>{s.state}</td><td>{s.sync_state}</td><td className="num">{fmtUnit('s', s.write_lag ?? 0)}</td><td className="num">{fmtUnit('s', s.replay_lag ?? 0)}</td><td className="num">{fmtUnit('bytes', s.behind_bytes ?? 0)}</td></tr>)}</tbody></table></div>
+            : <p className="muted" style={{ margin: 0 }}>No replicas are streaming from this server.</p>}
+        {rep?.slots?.length > 0 && <><strong style={{ fontSize: 13 }}>Replication slots</strong>
+          <div className="table-wrap"><table className="data"><thead><tr><th>Slot</th><th>Type</th><th>In use</th><th className="num">WAL held back</th></tr></thead>
+            <tbody>{rep.slots.map((s) => <tr key={s.name}><td className="mono">{s.name}</td><td>{s.type}</td><td>{s.active ? <span className="pill good">Yes</span> : <span className="pill warn">No</span>}</td><td className="num">{s.retained_bytes === null ? '—' : fmtUnit('bytes', s.retained_bytes)}</td></tr>)}</tbody></table></div>
+          <span className="muted" style={{ fontSize: 12 }}>A slot not in use keeps every WAL file since it stopped; left alone it can fill the disk.</span></>}
+      </Card>
+    </>
+  );
+}
+
+function Alerts({ d, dba }) {
+  return (
+    <div className="grid2">
+      <Card title="Incidents" sub="Most recent 30"><IncidentList items={d.incidents} empty="No incidents on this database." /></Card>
+      <Card title="Rules that apply" end={<Link className="link" to="/hex/alertRules">{dba ? 'Change rules →' : 'All rules →'}</Link>}>
+        <div className="mh-list">{d.rules.map((r) => <div key={r.id} className="mh-item" style={{ opacity: r.enabled ? 1 : 0.55 }}>
+          <span className={`mh-dot ${r.severity === 'critical' ? 'bad' : r.severity === 'warning' ? 'warn' : ''}`} aria-hidden="true" />
+          <span className="mh-main"><span className="mh-title">{r.name}</span><span className="mh-meta">{r.metricName} {r.op} {r.thresholdText}{r.forSec ? ` for ${fmtUnit('s', r.forSec)}` : ''}{r.targetId ? ' · this database only' : ''}{!r.enabled ? ' · off' : ''}</span></span>
+          {r.live > 0 && <span className="pill bad">Firing</span>}</div>)}</div>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------- Incidents ---------- */
+export function MonitorIncidents({ page }) {
+  const { rowId } = useParams();
+  return rowId ? <IncidentDetail id={rowId} /> : <IncidentTable page={page} />;
+}
+function IncidentTable({ page }) {
+  const start = new URLSearchParams(window.location.search).get('status') || 'live';
+  const [st, setSt] = useState(start);
+  const [r, reload, err] = useLoad(() => api.get(`/api/monitor/incidents?status=${st}`), [st]);
+  useEvery(30, reload);
+  if (err) return ERR(err);
+  return (
+    <>
+      <Hero eyebrow="Hex · Monitoring" title={page.title} sub={page.sub}><Link className="btn" to="/hex/alertRules">Alert rules</Link></Hero>
+      <Card title="Incidents" end={r && <Tabs label="Show" value={st} onChange={setSt} items={[{ id: 'live', name: 'Not resolved', count: r.counts.live }, { id: 'open', name: 'Open', count: r.counts.open },
+        { id: 'acknowledged', name: 'Acknowledged', count: r.counts.acknowledged }, { id: 'resolved', name: 'Resolved', count: r.counts.resolved }, { id: 'all', name: 'All' }]} />}>
+        {!r ? <Loading /> : <div className="table-wrap" style={{ maxHeight: 680 }}><table className="data">
+          <thead><tr><th>Severity</th><th>Incident</th><th>Database</th><th>Status</th><th>Opened</th><th className="num">Lasted</th><th className="num">Now · worst</th><th>Who</th></tr></thead>
+          <tbody>{r.items.map((i) => <tr key={i.id}>
+            <td><Pill m={SEV} k={i.severity} /></td><td><Link className="link" to={`/hex/incidents/${i.id}`}>{i.title}</Link></td><td><Link className="link" to={`/hex/monDb/${i.target.id}`}>{i.target.name}</Link></td>
+            <td><Pill m={IST} k={i.status} />{i.resolved?.auto && <div className="muted" style={{ fontSize: 12 }}>cleared by itself</div>}</td><td>{dateTime(i.openedAt)}</td>
+            <td className="num">{dur(i.openedAt, i.resolved?.at)}</td><td className="num">{i.valueText} · {i.peakText}</td><td>{i.assigned?.name || i.ack?.by || '—'}</td></tr>)}
+            {!r.items.length && <tr><td colSpan={8} className="muted">{st === 'live' ? 'Nothing open. Every monitored database is within its alert rules.' : 'None.'}</td></tr>}</tbody></table></div>}
+      </Card>
+    </>
+  );
+}
+
+const EV = { opened: 'Opened', acknowledged: 'Acknowledged', assigned: 'Assigned', note: 'Note', resolved: 'Resolved', cleared: 'Cleared by itself', reopened: 'Reopened' };
+function IncidentDetail({ id }) {
+  const meta = useMeta();
+  const [r, reload, err] = useLoad(() => api.get(`/api/monitor/incidents/${id}`), [id]);
+  const [note, setNote] = useState(''), [msg, setMsg] = useState(null);
+  useEvery(30, reload);
+  if (err) return ERR(err);
+  if (!r || !meta) return <Loading />;
+  const i = r.incident, role = meta.role, canAct = role !== 'viewer', dba = role === 'dba';
+  const act = async (path, body) => { setMsg(null); try { await api.post(`/api/monitor/incidents/${i.id}/${path}`, body); setNote(''); reload(); } catch (e) { setMsg(e.message); } };
+  const unit = meta.metrics[i.metric]?.unit;
+  return (
+    <>
+      <Hero eyebrow={`Hex · Incident ${i.id}`} title={[i.title, '']} sub={i.rule?.note || ''}>
+        <Link className="btn" to={`/hex/monDb/${i.target.id}`}><Icon name="pulse" size={16} />{i.target.name}</Link>
+        {canAct && i.status === 'open' && <button className="btn primary" onClick={() => act('ack', { note })}>Acknowledge</button>}
+        {dba && i.status !== 'resolved' && <button className="btn" onClick={() => act('resolve', { note })}>Resolve</button>}
+      </Hero>
+      {msg && <Notice kind="error">{msg}</Notice>}
+      <div className="hx-statusbar"><Pill m={SEV} k={i.severity} /><Pill m={IST} k={i.status} />
+        <span className="muted">Opened {dateTime(i.openedAt)} · {i.status === 'resolved' ? `lasted ${dur(i.openedAt, i.resolved.at)}, ${i.resolved.auto ? 'cleared by itself' : `resolved by ${i.resolved.by}`}` : `going for ${dur(i.openedAt)}`}</span></div>
+      <Stats items={[{ k: 'METRIC', v: i.metricName, s: i.rule ? `Rule: ${i.rule.text}` : 'Rule since removed' }, { k: i.status === 'resolved' ? 'LAST READING' : 'NOW', v: i.valueText, s: `Last breaching ${ago(i.lastSeen)}` },
+        { k: 'WORST', v: i.peakText, s: 'while it was open' }, { k: 'WHO HAS IT', v: i.assigned?.name || i.ack?.by || 'No one yet', s: i.ack ? `Acknowledged ${ago(i.ack.at)}` : 'Not acknowledged' }]} />
+      <Card title={i.metricName} sub="From an hour before it opened to an hour after it closed">
+        <LineChart points={r.points} from={r.from} to={r.to} step={60} unit={unit} threshold={i.rule && i.rule.op.startsWith('>') ? i.threshold : null} label={i.metricName} height={200} />
+      </Card>
+      <div className="grid2">
+        <Card title="Timeline">
+          <ol className="hx-timeline">{r.events.map((e, k) => <li key={k} className={`ev-${e.kind}`}><span className="hx-tl-dot" aria-hidden="true" />
+            <span><strong>{EV[e.kind] || e.kind}</strong>{e.who ? ` · ${e.who}` : ' · Hex'}<span className="muted"> · {dateTime(e.at)}</span>{e.text && <div>{e.text}</div>}</span></li>)}</ol>
+        </Card>
+        {canAct && <Card title="Add to it">
+          <Field label="Note"><textarea rows={4} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you found, what you did, what’s next" /></Field>
+          <div className="tabs"><button className="btn small" disabled={!note.trim()} onClick={() => act('note', { text: note })}>Add note</button>
+            {dba && <select className="input" aria-label="Assign to" value={i.assigned?.id || ''} onChange={(e) => act('assign', { userId: e.target.value || null })} style={{ height: 32, fontSize: 13 }}>
+              <option value="">Not assigned</option>{r.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</div>
+          <span className="muted" style={{ fontSize: 12 }}>Acknowledging tells the others someone has it. Resolving closes it now; if the problem is still there, a new incident opens once the rule’s time has passed again.</span>
+        </Card>}
+      </div>
+    </>
+  );
+}
+
+/* ---------- Alert rules ---------- */
+const OPS = { '>': 'above', '>=': 'at or above', '<': 'below', '<=': 'at or below' };
+export function MonitorRules({ page }) {
+  const meta = useMeta();
+  const [rules, reload, err] = useLoad(() => api.get('/api/monitor/rules'));
+  const [targets] = useLoad(() => api.get('/api/monitor/targets'));
+  const [edit, setEdit] = useState(null), [msg, setMsg] = useState(null);
+  if (err) return ERR(err);
+  if (!rules || !meta) return <Loading />;
+  const dba = meta.role === 'dba';
+  const save = async (r) => { setMsg(null); try { if (r.id) await api.put(`/api/monitor/rules/${r.id}`, r); else await api.post('/api/monitor/rules', r); setEdit(null); reload(); } catch (e) { setMsg(e.message); } };
+  const del = async (r) => { if (!window.confirm(`Remove the rule “${r.name}”? Its incidents stay in the history.`)) return; await api.del(`/api/monitor/rules/${r.id}`); reload(); };
+  return (
+    <>
+      <Hero eyebrow="Hex · Monitoring" title={page.title} sub={page.sub}>{dba && <button className="btn primary" onClick={() => setEdit({ name: '', metric: 'connections_pct', op: '>', threshold: 80, forSec: 300, severity: 'warning', targetId: null, engine: null, enabled: true, note: '' })}><Icon name="plus" size={16} />Add a rule</button>}</Hero>
+      {msg && <Notice kind="error">{msg}</Notice>}
+      {edit && <RuleForm r={edit} meta={meta} targets={targets || []} onSave={save} onCancel={() => setEdit(null)} />}
+      <Card title="Rules" sub={`${rules.filter((r) => r.enabled).length} on · ${rules.filter((r) => !r.enabled).length} off`}>
+        <div className="table-wrap"><table className="data"><thead><tr><th>Severity</th><th>Rule</th><th>When</th><th>Applies to</th><th>Now</th>{dba && <th />}</tr></thead>
+          <tbody>{rules.map((r) => <tr key={r.id} style={{ opacity: r.enabled ? 1 : 0.55 }}>
+            <td><Pill m={SEV} k={r.severity} /></td><td><strong>{r.name}</strong>{r.note && <div className="muted" style={{ fontSize: 12, maxWidth: 360 }}>{r.note}</div>}</td>
+            <td>{r.metricName} {OPS[r.op]} <strong>{r.thresholdText}</strong>{r.forSec ? ` for ${fmtUnit('s', r.forSec)}` : ', straight away'}</td>
+            <td>{r.target || (r.engine ? `Every ${meta.engines.find((e) => e.id === r.engine)?.name} database` : 'Every database')}</td>
+            <td>{!r.enabled ? <span className="pill neutral">Off</span> : r.live ? <Link to="/hex/incidents" className="pill bad">Firing on {r.live}</Link> : <span className="pill good">Quiet</span>}</td>
+            {dba && <td style={{ whiteSpace: 'nowrap' }}><button className="btn small" onClick={() => setEdit(r)}>Change</button> <button className="btn small" onClick={() => save({ ...r, enabled: !r.enabled })}>{r.enabled ? 'Turn off' : 'Turn on'}</button> <button className="btn small danger" onClick={() => del(r)}>Remove</button></td>}</tr>)}</tbody></table></div>
+      </Card>
+    </>
+  );
+}
+
+function RuleForm({ r: start, meta, targets, onSave, onCancel }) {
+  const [r, setR] = useState(start);
+  const set = (k) => (e) => setR({ ...r, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const m = meta.metrics[r.metric];
+  const groups = [...new Set(Object.values(meta.metrics).map((x) => x.group))];
+  return (
+    <Card title={r.id ? `Change “${start.name}”` : 'New alert rule'}>
+      <div className="hx-form">
+        <Field label="Name"><input value={r.name} onChange={set('name')} placeholder="e.g. Connections nearly full" /></Field>
+        <Field label="Metric" hint={m?.about}><select value={r.metric} onChange={set('metric')}>{groups.map((g) => <optgroup key={g} label={g}>{Object.entries(meta.metrics).filter(([, x]) => x.group === g).map(([k, x]) => <option key={k} value={k}>{x.name}</option>)}</optgroup>)}</select></Field>
+        <Field label="Is"><select value={r.op} onChange={set('op')}>{Object.entries(OPS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label={`Threshold${m?.unit && !['n', 'bool'].includes(m.unit) ? ` (${{ ms: 'milliseconds', s: 'seconds', pct: '%', bytes: 'bytes', bytes_rate: 'bytes a second', rate: 'per second' }[m.unit]})` : ''}`} hint={`= ${fmtUnit(m?.unit, Number(r.threshold))}`}><input type="number" step="any" value={r.threshold} onChange={set('threshold')} /></Field>
+        <Field label="For at least (seconds)" hint={Number(r.forSec) ? `= ${fmtUnit('s', Number(r.forSec))}` : '0 opens an incident on the first reading'}><input type="number" min="0" value={r.forSec} onChange={set('forSec')} /></Field>
+        <Field label="Severity"><select value={r.severity} onChange={set('severity')}><option value="critical">Critical</option><option value="warning">Warning</option><option value="info">Info</option></select></Field>
+        <Field label="Applies to"><select value={r.targetId || (r.engine ? 'e:' + r.engine : '')} onChange={(e) => { const v = e.target.value; setR({ ...r, targetId: /^\d+$/.test(v) ? Number(v) : null, engine: v.startsWith('e:') ? v.slice(2) : null }); }}>
+          <option value="">Every monitored database</option>{meta.engines.filter((e) => e.ready).map((e) => <option key={e.id} value={'e:' + e.id}>Every {e.name} database</option>)}
+          {targets.map((t) => <option key={t.id} value={t.id}>Only {t.name}</option>)}</select></Field>
+        <Field label="Note for whoever picks it up"><input value={r.note} onChange={set('note')} placeholder="What it means and what to check first" /></Field>
+      </div>
+      <label className="hx-check"><input type="checkbox" checked={r.enabled} onChange={set('enabled')} /> On</label>
+      <div className="tabs"><button className="btn primary" disabled={!r.name.trim()} onClick={() => onSave({ ...r, threshold: Number(r.threshold), forSec: Number(r.forSec) || 0 })}>Save rule</button><button className="btn" onClick={onCancel}>Cancel</button></div>
+    </Card>
+  );
+}
+
+/* ---------- Monitored databases ---------- */
+const blank = { name: '', estateId: null, engine: 'postgres', mode: 'direct', host: '', port: 5432, dbname: '', username: 'hex_monitor', password: '', ssl: 'prefer', interval: 60, enabled: true };
+export function MonitorTargets({ page }) {
+  const meta = useMeta();
+  const nav = useNavigate();
+  const [list, reload, err] = useLoad(() => api.get('/api/monitor/overview'));
+  const qs = new URLSearchParams(window.location.search);
+  const [edit, setEdit] = useState(qs.get('add') ? { ...blank } : null);
+  const editId = qs.get('edit');
+  useEffect(() => { if (editId && list) { const t = list.targets.find((x) => String(x.id) === editId); if (t) setEdit({ ...t, password: '', estateId: t.estateId }); } }, [editId, list]);
+  const [ret, setRet] = useState(null);
+  if (err) return ERR(err);
+  if (!list || !meta) return <Loading />;
+  const dba = meta.role === 'dba';
+  const saved = (t) => { setEdit(null); reload(); if (t) nav(`/hex/monDb/${t.id}`); };
+  return (
+    <>
+      <Hero eyebrow="Hex · Monitoring" title={page.title} sub={page.sub}>{dba && !edit && <button className="btn primary" onClick={() => setEdit({ ...blank })}><Icon name="plus" size={16} />Monitor a database</button>}</Hero>
+      {meta.keySource === 'database' && <Notice>Database passwords are encrypted with a key Hex keeps in its own database. For proper protection, set <code>MONITOR_KEY</code> on the server to 32 random bytes (for example <code>openssl rand -hex 32</code>) <em>before</em> adding databases; passwords saved under the old key need entering again.</Notice>}
+      {edit && dba && <TargetForm start={edit} meta={meta} onDone={saved} onCancel={() => { setEdit(null); nav('/hex/monTargets', { replace: true }); }} />}
+      <Card title="Databases Hex watches" sub={`${list.targets.length} in all`}>
+        <div className="table-wrap"><table className="data"><thead><tr><th>Database</th><th>Engine</th><th>Connects to</th><th>Every</th><th>Status</th><th>Last check</th>{dba && <th />}</tr></thead>
+          <tbody>{list.targets.map((t) => <tr key={t.id}>
+            <td><Link className="link" to={`/hex/monDb/${t.id}`}><strong>{t.name}</strong></Link>{t.estate && <div className="muted" style={{ fontSize: 12 }}>Estate: {t.estate.name}</div>}</td>
+            <td>{meta.engines.find((e) => e.id === t.engine)?.name}</td><td className="mono" style={{ fontSize: 12.5 }}>{t.mode === 'agent' ? 'Through a Hex agent' : `${t.username}@${t.host}:${t.port || ''}/${t.dbname}`}</td>
+            <td>{t.interval >= 60 ? `${t.interval / 60} min` : `${t.interval} s`}</td><td><Pill m={STATUS} k={t.status} />{t.status === 'down' && <div className="hx-err" style={{ fontSize: 12, maxWidth: 280 }}>{t.lastError}</div>}</td>
+            <td>{ago(t.lastPoll)}</td>
+            {dba && <td style={{ whiteSpace: 'nowrap' }}><button className="btn small" onClick={() => { setEdit({ ...t, password: '' }); window.scrollTo(0, 0); }}>Change</button></td>}</tr>)}
+            {!list.targets.length && <tr><td colSpan={7} className="muted">Nothing monitored yet.</td></tr>}</tbody></table></div>
+      </Card>
+      {meta.keySource && <Card title="Keeping readings">
+        <div className="tabs" style={{ alignItems: 'center' }}><span>Keep every reading for</span>
+          <input className="input" type="number" min="1" max="400" style={{ width: 90 }} value={ret ?? meta.settings.retentionDays} onChange={(e) => setRet(e.target.value)} /><span>days</span>
+          <button className="btn small" onClick={async () => { await api.put('/api/monitor/settings', { retentionDays: Number(ret ?? meta.settings.retentionDays) }); setRet(null); }}>Save</button></div>
+        <span className="muted" style={{ fontSize: 12 }}>A database checked every minute adds about 30,000 readings a day. Resolved incidents are kept for a year.</span>
+      </Card>}
+    </>
+  );
+}
+
+function TargetForm({ start, meta, onDone, onCancel }) {
+  const [t, setT] = useState(start);
+  const [test, setTest] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  const [sql] = useLoad(() => api.get(`/api/monitor/setup-sql?engine=${meta.engines.find((e) => e.id === t.engine)?.ready ? t.engine : 'postgres'}&db=${encodeURIComponent(t.dbname || '')}`), [t.engine, t.dbname]);
+  const set = (k) => (e) => setT({ ...t, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const eng = meta.engines.find((e) => e.id === t.engine);
+  const body = () => ({ ...t, port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined });
+  const run = async () => { setBusy(true); setTest(null); try { setTest(await api.post('/api/monitor/test', { ...body(), id: t.id })); } catch (e) { setTest({ ok: false, error: e.message }); } setBusy(false); };
+  const save = async () => { setBusy(true); setMsg(null); try { const r = t.id ? await api.put(`/api/monitor/targets/${t.id}`, body()) : await api.post('/api/monitor/targets', body()); onDone(r); } catch (e) { setMsg(e.message); } setBusy(false); };
+  const del = async () => { if (!window.confirm(`Stop monitoring ${t.name}? Its readings and incidents are removed.`)) return; await api.del(`/api/monitor/targets/${t.id}`); onDone(null); };
+  const pickEstate = (e) => { const id = e.target.value, row = meta.estate.find((x) => String(x.id) === id); setT({ ...t, estateId: id || null, name: t.name || row?.database || '', dbname: t.dbname || '' }); };
+  return (
+    <div className="grid2" style={{ alignItems: 'start' }}>
+      <Card title={t.id ? `Change ${start.name}` : 'Monitor a database'}>
+        <div className="hx-form">
+          <Field label="In the estate as" hint="Links its live status to the estate map and its backup record"><select value={t.estateId || ''} onChange={pickEstate}><option value="">Not linked</option>{meta.estate.map((e) => <option key={e.id} value={e.id}>{e.database} · {e.platform}</option>)}</select></Field>
+          <Field label="Name in Hex"><input value={t.name} onChange={set('name')} /></Field>
+          <Field label="Engine"><select value={t.engine} onChange={(e) => { const x = meta.engines.find((y) => y.id === e.target.value); setT({ ...t, engine: x.id, port: x.port }); }}>
+            {meta.engines.map((e) => <option key={e.id} value={e.id}>{e.name}{e.ready ? '' : ' (coming)'}</option>)}</select></Field>
+          <Field label="Host" hint="Must be reachable from where Hex runs"><input value={t.host} onChange={set('host')} placeholder="db.example.com" /></Field>
+          <Field label="Port"><input type="number" value={t.port || ''} onChange={set('port')} /></Field>
+          <Field label="Database"><input value={t.dbname} onChange={set('dbname')} /></Field>
+          <Field label="Login"><input value={t.username} onChange={set('username')} autoComplete="off" /></Field>
+          <Field label="Password" hint={t.id && t.hasPassword ? 'Leave empty to keep the saved one' : 'Encrypted when saved; never shown again'}><input type="password" value={t.password} onChange={set('password')} autoComplete="new-password" /></Field>
+          <Field label="Encryption (TLS)"><select value={t.ssl} onChange={set('ssl')}><option value="prefer">Use if the server offers it</option><option value="require">Require</option><option value="verify">Require and verify the certificate</option><option value="disable">Off</option></select></Field>
+          <Field label="Check every"><select value={t.interval} onChange={set('interval')}>{[15, 30, 60, 120, 300, 600, 900].map((s) => <option key={s} value={s}>{s >= 60 ? `${s / 60} min` : `${s} s`}</option>)}</select></Field>
+        </div>
+        <label className="hx-check"><input type="checkbox" checked={t.enabled} onChange={set('enabled')} /> Checking is on</label>
+        {!eng?.ready && <Notice>{eng?.name} monitoring is coming in a later release. You can add it now; Hex will start checking once it’s built.</Notice>}
+        {test && <Notice kind={test.ok ? 'ok' : 'error'}>{test.ok ? `Connected in ${test.took} ms · ${test.version} · ${test.role}${test.topQueries ? ' · top queries on' : ' · top queries off (see the setup script)'}` : `Couldn’t connect: ${test.error}`}</Notice>}
+        {msg && <Notice kind="error">{msg}</Notice>}
+        <div className="tabs"><button className="btn" onClick={run} disabled={busy || !eng?.ready || !t.host}>{busy ? 'Working…' : 'Test connection'}</button>
+          <button className="btn primary" onClick={save} disabled={busy || !t.name.trim()}>{t.id ? 'Save changes' : 'Save and start checking'}</button><button className="btn" onClick={onCancel}>Cancel</button>
+          {t.id && <button className="btn danger" onClick={del} style={{ marginLeft: 'auto' }}>Stop monitoring</button>}</div>
+      </Card>
+      <Card title="First, create the monitoring login" sub="Run once on the database, as an admin">
+        {sql ? <><pre className="hx-code">{sql.sql}</pre><div><button className="btn small" onClick={() => navigator.clipboard?.writeText(sql.sql)}><Icon name="copy" size={14} />Copy</button></div></> : <Loading />}
+        <span className="muted" style={{ fontSize: 12 }}>The login can read statistics only: it can’t see table data, change anything or end sessions. Allow Hex’s address through the database firewall.</span>
+      </Card>
+    </div>
+  );
+}

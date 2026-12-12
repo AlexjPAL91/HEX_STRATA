@@ -69,7 +69,7 @@ export async function buildRecords(target, parsed, mapping, c) {
   });
   if (target.duplicates && c) {
     const dup = await target.duplicates(c, records.filter((x, i) => !issues.some((s) => s.row === i + 1 && s.kind === 'error')));
-    records.forEach((r, i) => { if (dup.has(target.keyOf(r))) issues.push({ row: i + 1, kind: 'warning', text: 'Already in HEX; it will be skipped' }); });
+    records.forEach((r, i) => { if (dup.has(target.keyOf(r))) issues.push({ row: i + 1, kind: 'warning', text: 'Already in Hex; it will be skipped' }); });
   }
   return { records, issues };
 }

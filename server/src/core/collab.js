@@ -86,7 +86,7 @@ export default async function collabRoutes(app) {
       if (!u || u.status !== 'active') continue;
       if (!(await accessFor(u))[r.area]) { cantSee.push(u.name); continue; }
       await one("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, $2, 'mention', $3, $4, $5) RETURNING id", [u.id, moduleById(r.area).name, `${req.user.name} mentioned you`, plain.slice(0, 300), safeLink(b.link)]);
-      await sendMail({ to: u.email, subject: `${req.user.name} mentioned you in HEX`, text: `${plain}\n\nOpen it: ${config.publicUrl}${safeLink(b.link)}` });
+      await sendMail({ to: u.email, subject: `${req.user.name} mentioned you in Hex`, text: `${plain}\n\nOpen it: ${config.publicUrl}${safeLink(b.link)}` });
     }
     // everyone already in the conversation hears about new comments too
     const others = await many('SELECT DISTINCT user_id FROM comments WHERE ref = $1 AND user_id IS NOT NULL AND user_id <> $2 AND NOT (user_id = ANY($3))', [b.ref, req.user.id, mentioned]);

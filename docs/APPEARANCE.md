@@ -1,11 +1,11 @@
 # Admin › Appearance
 
-How HEX looks, for everyone. Every choice shows on the page as you make it, with your own data; **Save for everyone** keeps it, **Undo changes** drops what you haven't saved, and **Reset to defaults** goes back to HEX's own look. People can still choose light, dark or high contrast for themselves in **Preferences**; everything else follows this page.
+How Hex looks, for everyone. Every choice shows on the page as you make it, with your own data; **Save for everyone** keeps it, **Undo changes** drops what you haven't saved, and **Reset to defaults** goes back to Hex's own look. People can still choose light, dark or high contrast for themselves in **Preferences**; everything else follows this page.
 
 ## Look and brand
 - **Name** and **line under the name**: shown at the top of the menu, on the sign-in page and in the browser tab.
-- **Logo**: PNG, SVG, JPEG or WebP up to 280 KB, shown about 32 pixels high. Without one, HEX's layered mark is drawn in your colour.
-- **Colours**: six schemes, or **Your colour** with a colour picker. HEX works out the lighter and darker shades.
+- **Logo**: PNG, SVG, JPEG or WebP up to 280 KB, shown about 32 pixels high. Without one, Hex's layered mark is drawn in your colour.
+- **Colours**: six schemes, or **Your colour** with a colour picker. Hex works out the lighter and darker shades.
 - **Light or dark** for anyone who hasn't chosen, and **spacing** (comfortable or compact).
 
 ## Estate map (top of Bedrock)

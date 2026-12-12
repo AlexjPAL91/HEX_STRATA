@@ -1,4 +1,4 @@
-// HEX on its own: the HEX area, Admin, and a hidden Core that holds the shared plumbing
+// Hex on its own: the Hex area, Admin, and a hidden Core that holds the shared plumbing
 // (notifications, approvals for workflows, preferences). Each folder under src/modules/<id> has a manifest (index.js),
 // optional migrations/*.sql, routes, datasets (pages and reports), import targets and seed data.
 import coreFull from './core/index.js';
