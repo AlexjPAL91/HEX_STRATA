@@ -71,6 +71,13 @@ export async function poll(id) {
   const col = COLLECTORS[t.engine];
   const at = new Date(), t0 = Date.now();
   let res = null, error = null;
+  if (t.mode === 'sample') {
+    const { sampleCheck } = await import('./sample.js');
+    const r = sampleCheck(t, at);
+    if (!r) return { ok: false, error: 'Unknown sample.' };
+    await record(t, at, Math.round(r.responseMs), r, null, { quiet: true });
+    return { ok: true, took: Math.round(r.responseMs), sample: true };
+  }
   if (!col) error = `Monitoring for ${t.engine} isn’t built yet.`;
   else if (t.mode !== 'direct') error = 'Waiting for its Hex agent to send metrics.';
   else {
@@ -89,13 +96,20 @@ export async function poll(id) {
 }
 
 /** Save one poll's results (from Hex itself or, later, from an agent) and evaluate the rules. */
-export async function record(t, at, took, res, error) {
-  const metrics = error ? { up: 0 } : { ...res.metrics, response_ms: Math.max(0, took - (res.sampleMs || 0)) };
+export async function record(t, at, took, res, error, opts = {}) {
+  const metrics = error ? { up: 0 } : { ...res.metrics, response_ms: res.responseMs ?? Math.max(0, took - (res.sampleMs || 0)) };
   await tx(async (c) => {
     const keys = Object.keys(metrics).filter((k) => metrics[k] !== null && metrics[k] !== undefined && Number.isFinite(Number(metrics[k])));
     if (keys.length) await c.q(`INSERT INTO mon_points (target_id, metric, at, value) SELECT $1, m, $2, v FROM unnest($3::text[], $4::float8[]) AS x(m, v)
       ON CONFLICT DO NOTHING`, [t.id, at, keys, keys.map((k) => Number(metrics[k]))]);
     if (!error) {
+      // Hex notices restarts and upgrades by itself and marks them on the charts
+      const prevInfo = (await c.one("SELECT data FROM mon_snapshots WHERE target_id = $1 AND kind = 'info'", [t.id]))?.data;
+      const info = res.snapshots.info;
+      if (prevInfo?.started && info?.started && new Date(prevInfo.started).getTime() !== new Date(info.started).getTime())
+        await c.q("INSERT INTO mon_events (target_id, at, kind, title, source) VALUES ($1, $2, 'restart', 'Server restarted', 'hex')", [t.id, info.started]);
+      if (prevInfo?.version && info?.version && prevInfo.version !== info.version)
+        await c.q("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, $2, 'config', $3, $4, 'hex')", [t.id, at, `Upgraded to ${info.version}`, `Was ${prevInfo.version}`]);
       for (const [kind, data] of Object.entries(res.snapshots)) await c.q(`INSERT INTO mon_snapshots (target_id, kind, at, data) VALUES ($1, $2, $3, $4)
         ON CONFLICT (target_id, kind) DO UPDATE SET at = $3, data = $4`, [t.id, kind, at, JSON.stringify(data)]);
       await c.q(`INSERT INTO mon_snapshots (target_id, kind, at, prev) VALUES ($1, 'counters', $2, $3) ON CONFLICT (target_id, kind) DO UPDATE SET at = $2, prev = $3`, [t.id, at, JSON.stringify(res.prev)]);
@@ -115,11 +129,11 @@ export async function record(t, at, took, res, error) {
     await c.q(`UPDATE mon_targets SET last_poll = $2, took_ms = $3, state = $4, last_error = $5, last_ok = CASE WHEN $5::text IS NULL THEN $2 ELSE last_ok END WHERE id = $1`,
       [t.id, at, took, error ? 'down' : 'up', error]);
   });
-  await evaluate(t, metrics, at, error, res);
+  await evaluate(t, metrics, at, error, res, opts);
 }
 
 /** Check every rule that applies to this target against the numbers just collected. */
-export async function evaluate(t, metrics, at = new Date(), error = null, res = null) {
+export async function evaluate(t, metrics, at = new Date(), error = null, res = null, opts = {}) {
   const rules = await many('SELECT * FROM mon_rules WHERE enabled AND (target_id IS NULL OR target_id = $1) AND (engine IS NULL OR engine = $2)', [t.id, t.engine]);
   const out = { opened: [], resolved: [] };
   const bl = rules.some((r) => r.kind === 'baseline') ? await baselinesOf(t.id) : null;
@@ -149,7 +163,7 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
           await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'opened', $3)", [inc.id, at, what + (lasted >= 60 ? ` It had been ${normal ? 'unusual' : 'over the limit'} for ${fmtDur(Math.round(lasted))}.` : '') + (evidence?.text ? ` ${evidence.text}` : '')]);
           await attachToProblem(inc, at);
           out.opened.push(inc);
-          await announce('opened', inc, t, r).catch(() => {});
+          if (!opts.quiet) await announce('opened', inc, t, r).catch(() => {});
         }
       }
     } else {
@@ -159,7 +173,7 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
         await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'cleared', $3)", [live.id, at, `Back to normal: ${fmt(r.metric, v)}.`]);
         await touchProblem(live.id);
         out.resolved.push(live);
-        await announce('cleared', live, t, r).catch(() => {});
+        if (!opts.quiet) await announce('cleared', live, t, r).catch(() => {});
       }
     }
   }
@@ -188,7 +202,7 @@ export async function tick({ concurrency = 4 } = {}) {
   if (busy) return 'Still running the last round';
   busy = true;
   try {
-    const due = await many(`SELECT id FROM mon_targets WHERE enabled AND mode = 'direct' AND (last_poll IS NULL OR last_poll + make_interval(secs => interval_sec) <= now() + interval '2 seconds') ORDER BY last_poll NULLS FIRST`);
+    const due = await many(`SELECT id FROM mon_targets WHERE enabled AND mode IN ('direct', 'sample') AND (last_poll IS NULL OR last_poll + make_interval(secs => interval_sec) <= now() + interval '2 seconds') ORDER BY last_poll NULLS FIRST`);
     if (!due.length) return 'Nothing due';
     let i = 0, down = 0;
     const work = async () => { while (i < due.length) { const id = due[i++].id; const r = await poll(id).catch((e) => ({ ok: false, error: e.message })); if (!r.ok) down++; } };

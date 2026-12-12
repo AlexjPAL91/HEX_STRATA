@@ -8,8 +8,10 @@ import { accessFor } from '../lib/access.js';
 import { logActivity } from '../lib/activity.js';
 import { seal, open, monitorKey } from './secrets.js';
 import { touchProblem } from './insights.js';
+import { loadSamples, removeSamples, sampleState } from './sample.js';
 import { COLLECTORS, ENGINES, METRICS, poll, probe, settings, fmt, fmtDur } from './index.js';
 import { CHANNELS } from './channels.js';
+import { config } from '../config.js';
 import insightRoutes, { bandsFor } from './insights-routes.js';
 
 const role = async (req) => (req.user.is_admin ? 'dba' : (await accessFor(req.user)).hex || null);
@@ -28,7 +30,7 @@ const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
   hasPassword: !!t.secret, interval: t.interval_sec, enabled: t.enabled, state: t.state, lastPoll: t.last_poll, lastOk: t.last_ok, lastError: t.last_error, took: t.took_ms,
-  estateId: t.estate_id, createdAt: t.created_at });
+  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null });
 
 /** Latest reading of each metric for some targets: { [targetId]: { metric: value } } */
 async function latest(ids) {
@@ -101,6 +103,7 @@ const targetBody = z.object({
   ssl: z.enum(['disable', 'prefer', 'require', 'verify']).default('prefer'),
   interval: z.coerce.number().int().min(15).max(3600).default(60),
   enabled: z.boolean().default(true),
+  storageLimitGb: z.coerce.number().positive().max(1e6).nullable().optional(),
 });
 const ruleBody = z.object({
   name: z.string().trim().min(1).max(120),
@@ -125,7 +128,7 @@ export default async function monitorRoutes(app) {
     const k = await monitorKey();
     return { engines: ENGINES, metrics: METRICS, ranges: Object.keys(RANGES), settings: await settings(), channels: CHANNELS.map((c) => ({ id: c.id, name: c.name })),
       keySource: req.user.is_admin ? k.source : undefined, role: req.hexRole,
-      estate: await many('SELECT id, database, platform, where_ AS where FROM str_dbestate ORDER BY database') };
+      estate: await many('SELECT id, database, platform, where_ AS where FROM str_dbestate ORDER BY database'), sample: await sampleState() };
   });
 
   app.get('/api/monitor/overview', { preHandler: member }, async () => {
@@ -188,9 +191,9 @@ export default async function monitorRoutes(app) {
 
   app.post('/api/monitor/targets', { preHandler: dba }, async (req) => {
     const b = parse(targetBody, req.body);
-    const t = await one(`INSERT INTO mon_targets (name, estate_id, engine, mode, host, port, dbname, username, secret, ssl, interval_sec, enabled, created_by)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
-      [b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, await seal(b.password), b.ssl, b.interval, b.enabled, req.user.id]);
+    const t = await one(`INSERT INTO mon_targets (name, estate_id, engine, mode, host, port, dbname, username, secret, ssl, interval_sec, enabled, created_by, options)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+      [b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, await seal(b.password), b.ssl, b.interval, b.enabled, req.user.id, JSON.stringify({ storageLimitGb: b.storageLimitGb || null })]);
     await logActivity(req, 'Hex', 'Started monitoring a database', b.name, { engine: b.engine, host: b.host });
     if (t.enabled && t.mode === 'direct' && COLLECTORS[t.engine]) await poll(t.id).catch(() => {});
     return publicTarget(await one('SELECT * FROM mon_targets WHERE id = $1', [t.id]));
@@ -203,8 +206,8 @@ export default async function monitorRoutes(app) {
     if (!old) throw notFound();
     const secret = b.password ? await seal(b.password) : old.secret;
     await q(`UPDATE mon_targets SET name = $2, estate_id = $3, engine = $4, mode = $5, host = $6, port = $7, dbname = $8, username = $9, secret = $10, ssl = $11,
-      interval_sec = $12, enabled = $13, state = CASE WHEN $13 THEN state ELSE 'unknown' END WHERE id = $1`,
-      [id, b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, secret, b.ssl, b.interval, b.enabled]);
+      interval_sec = $12, enabled = $13, state = CASE WHEN $13 THEN state ELSE 'unknown' END, options = options || $14::jsonb WHERE id = $1`,
+      [id, b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, secret, b.ssl, b.interval, b.enabled, JSON.stringify({ storageLimitGb: b.storageLimitGb || null })]);
     await logActivity(req, 'Hex', b.enabled === old.enabled ? 'Changed a monitored database' : b.enabled ? 'Resumed monitoring a database' : 'Paused monitoring a database', b.name);
     return publicTarget(await one('SELECT * FROM mon_targets WHERE id = $1', [id]));
   });
@@ -251,11 +254,12 @@ export default async function monitorRoutes(app) {
 
   // ---- incidents
   app.get('/api/monitor/incidents', { preHandler: member }, async (req) => {
-    const b = parse(z.object({ status: z.enum(['live', 'open', 'acknowledged', 'resolved', 'all']).default('live'), target: z.coerce.number().int().optional() }), req.query);
+    const b = parse(z.object({ status: z.enum(['live', 'open', 'acknowledged', 'resolved', 'all']).default('live'), target: z.coerce.number().int().optional(), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }), req.query);
     const where = [], p = [];
     if (b.status === 'live') where.push("i.status <> 'resolved'");
     else if (b.status !== 'all') { p.push(b.status); where.push(`i.status = $${p.length}`); }
     if (b.target) { p.push(b.target); where.push(`i.target_id = $${p.length}`); }
+    if (b.day) { p.push(b.day, config.timezone); where.push(`to_char(i.opened_at AT TIME ZONE $${p.length}, 'YYYY-MM-DD') = $${p.length - 1}`); }
     const counts = await one(`SELECT count(*) FILTER (WHERE status = 'open')::int AS open, count(*) FILTER (WHERE status = 'acknowledged')::int AS acknowledged,
       count(*) FILTER (WHERE status = 'resolved')::int AS resolved, count(*)::int AS all FROM mon_incidents`);
     return { counts: { ...counts, live: counts.open + counts.acknowledged }, items: (await incidentRows(where.length ? 'WHERE ' + where.join(' AND ') : '', p, 300)).map(shapeIncident) };
@@ -319,6 +323,23 @@ export default async function monitorRoutes(app) {
   });
 
   await insightRoutes(app, { member, analyst, dba });
+
+  // sample monitoring data: five pretend databases with a week of history, kept live by a simulator
+  app.post('/api/monitor/sample', { preHandler: dba }, async (req, reply) => {
+    if (!req.user.is_admin) throw forbidden('Only admins can load or remove sample data.');
+    const st = await sampleState();
+    if (st.state === 'loading' && Date.now() - new Date(st.at) < 10 * 60e3) return { state: 'loading' };
+    loadSamples((m) => req.log.info(m)).catch((e) => req.log.error({ err: e }, 'sample data failed'));
+    await logActivity(req, 'Hex', 'Loaded sample monitoring data');
+    reply.status(202);
+    return { state: 'loading' };
+  });
+  app.delete('/api/monitor/sample', { preHandler: dba }, async (req) => {
+    if (!req.user.is_admin) throw forbidden('Only admins can load or remove sample data.');
+    const r = await removeSamples();
+    await logActivity(req, 'Hex', 'Removed sample monitoring data', `${r.removed} databases`);
+    return r;
+  });
 
   app.put('/api/monitor/settings', { preHandler: dba }, async (req) => {
     if (!req.user.is_admin) throw forbidden('Only admins can change how long Hex keeps its readings.');

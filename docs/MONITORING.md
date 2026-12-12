@@ -21,7 +21,7 @@ Monitored databases linked to a row in **Databases** colour the estate map on Be
 
 ## Insights
 - **Database load** (on each database's Overview): every check samples the active sessions 5 times, a second apart, and charts the average number busy at once, stacked by what they wait on (CPU, IO, Lock, LWLock, IPC, Client, Other). Analysts and DBAs can drag across the chart to list the queries, users and apps behind the load in that window. The `db_load` metric has its own rules and band. The pauses between samples are not counted in response time.
-- **Learned baselines:** every hour, Hex works out what is normal for each database and metric by hour of the week (4 weeks of history). Until an hour has 20 readings, it falls back to the last 7 days as a whole, once that has 30 readings. Charts shade the normal band and mark readings outside it with red dots.
+- **Learned baselines:** every hour, Hex works out what is normal for each database and metric by hour of the week (4 weeks of history). It uses robust statistics, the median and the spread of the middle half of readings, so trouble that recurs now and then isn't learned as normal. Until an hour has 20 readings, it falls back to the last 7 days as a whole, once that has 30 readings. Charts shade the normal band and mark readings outside it with red dots.
   - Rules can compare against normal instead of a fixed value: **Compare with › What's normal (learned)**. Choose high or low, a sensitivity of 2, 3 or 4 standard deviations, and a floor so tiny values never alert.
   - Five starter rules use this: unusual load, unusually slow, unusual connections, throughput dropped, and unusual rollbacks. Anomaly rules wait until Hex has learned the database's normal.
 - **Problems** (Monitoring › Problems): an incident that opens within 30 minutes of a live problem's last activity on the same database joins that problem.
@@ -35,6 +35,29 @@ Monitored databases linked to a row in **Databases** colour the estate map on Be
   - The tab lists the last 24 hours with each query's share of time, an hourly trend of time per call, and a flag when a query is at least 2× slower per call than in the 7 days before (20+ calls each side, and at least 5 ms slower). New queries are marked.
   - Open a query for its history charts and execution plan. Hex asks PostgreSQL for the plan without running the query: `EXPLAIN (GENERIC_PLAN)` on PostgreSQL 16+ for queries with $1 parameters, or plain `EXPLAIN` otherwise.
   - Plans need the monitoring login to read the tables: `GRANT pg_read_all_data TO hex_monitor;` (PostgreSQL 14+). Without it, Hex says so.
+
+## Visual pack (wave 1)
+- **Live monitoring › Databases** has three views (Hex remembers your choice):
+  - **Cards:** a card per database.
+  - **Hexagons:** a honeycomb, coloured by health, showing load, with trouble sorted to the front.
+  - **Heatmap:** databases × key readings (load, response, connections, transactions, cache hits, blocked sessions, longest query, replication lag). Each cell darkens the further it is from that database's normal, in the direction that's bad (`GET /api/monitor/fleet`); an alert open on a reading rings the cell.
+- **Each database's Overview:**
+  - **At a glance:** four gauges (connections used, cache hits, storage used, transaction ID age) with their zones.
+  - **Storage forecast:** a trend line fitted to the last 30 days of daily sizes, carried forward to the storage limit. The limit is set in the database's Settings (*Storage limit (GB)*); with it, the forecast says when the database fills up.
+  - **Time per call:** a heatmap of how long calls took, from query history (`/latency`): time across, bands of 0.1 ms to 3 s up, darker for more calls.
+- **Incidents** has a calendar of the last 26 weeks. Each day's square darkens with more incidents and is ringed red on a day with a critical one. Select a day to list its incidents.
+- **Event markers:** deploys, configuration changes, maintenance, restarts and notes show as diamonds on every chart, including the load chart.
+  - Analysts and DBAs add events with **Add event** on a database's page, for one database or for every database.
+  - Hex adds restarts and version upgrades by itself.
+  - The API is `GET/POST /api/monitor/events` and `DELETE /api/monitor/events/:id` (DBAs).
+
+## Sample data
+**Monitored databases › Sample monitoring data** (admins) adds five pretend PostgreSQL databases: orders-prod with its orders-replica, billing-pg, Axis app (sample) and inventory-pg.
+- **History:** a week of readings (15-minute steps, then every minute for the last day), learned baselines, and three days of incidents and problems replayed from the scripted trouble. They also come with storage limits and a few events.
+- **Live:** after loading, the simulator checks them every minute like real databases. orders-prod has a lock storm at :10 every third hour (UTC), and its replica falls behind during it. billing-pg has a slow full-table read at :35 every fourth hour, and its payments query is 2.7× slower since a deploy 20 hours ago.
+- **Notifications:** samples send none and are marked "Sample". **Remove sample data** takes away everything they added, including the orders-prod and billing-pg rows in Databases and two pipelines.
+- **New installs:** with `LOAD_DEMO_DATA=true`, the samples load by themselves on the first start.
+- The simulator is in `server/src/monitor/sample.js`.
 
 ## Dex
 The silver hexagon in the top bar is the home of **Dex**, Hex's AI agent. Today it opens a panel saying Dex is coming. The mark is in `web/src/dex.jsx` (`DexMark`), redrawn from the supplied artwork in `docs/brand/dex-mark.png`.

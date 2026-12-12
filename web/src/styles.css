@@ -791,3 +791,52 @@ a.bd-ring:hover { background: var(--surface2); }
 .dex-panel-head { display: flex; align-items: center; gap: 10px; } .dex-panel-head > span:last-child { display: flex; flex-direction: column; } .dex-panel-head .muted { font-size: 12.5px; }
 .dex-panel-mark { width: 38px; height: 38px; border-radius: 10px; background: #0B0F14; display: grid; place-items: center; }
 @media (max-width: 980px) { .hdr-dex { flex: 0 0 auto; order: 2; margin-left: auto; } .hdr-tools { margin-left: 8px; } }
+
+/* ---------- Wave 1 visuals ---------- */
+.hx-legrow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; }
+.hx-evlegend { margin-left: 8px; } .hx-evlegend i { width: 9px !important; height: 9px !important; border-radius: 1px !important; }
+/* honeycomb */
+.hx-honey svg { display: block; }
+.hx-honey-cell { cursor: pointer; outline: none; }
+.hx-honey-cell:hover .hx-topo-db, .hx-honey-cell:focus-visible .hx-topo-db { stroke-width: 4.5; }
+.hx-honey-ring { fill: none; stroke: currentColor; opacity: 0.16; color: var(--ink); }
+.hx-honey-name { font-size: 13px; font-weight: 700; fill: var(--ink); }
+.hx-honey-load { font-size: 20px; font-weight: 800; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.hx-honey-sub { font-size: 10.5px; fill: var(--ink3); }
+/* fleet heatmap: a warm ramp for "away from normal" (alert colours stay for alerts) */
+.hx-fleet td.hx-fcell { position: relative; font-variant-numeric: tabular-nums; transition: background 0.2s; }
+.hx-fcell.s1 { background: color-mix(in srgb, var(--c2) 16%, transparent); }
+.hx-fcell.s2 { background: color-mix(in srgb, var(--c2) 34%, transparent); }
+.hx-fcell.s3 { background: color-mix(in srgb, var(--c2) 58%, transparent); font-weight: 700; }
+.hx-fcell.inc-critical, .hx-fcell.inc-warning { box-shadow: inset 0 0 0 2px var(--lv-bad); }
+.hx-fcell.inc-warning { box-shadow: inset 0 0 0 2px var(--lv-warn); }
+.hx-fcell-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%; background: var(--lv-bad); color: #fff; font-size: 11px; font-weight: 800; }
+.hx-fleet-key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink2); align-items: center; }
+.hx-fleet-key span { display: inline-flex; align-items: center; gap: 6px; }
+.hx-fleet-key i { width: 16px; height: 12px; border-radius: 3px; border: 1px solid var(--line2); }
+.hx-fleet-key i.s1 { background: color-mix(in srgb, var(--c2) 16%, transparent); } .hx-fleet-key i.s2 { background: color-mix(in srgb, var(--c2) 34%, transparent); }
+.hx-fleet-key i.s3 { background: color-mix(in srgb, var(--c2) 58%, transparent); } .hx-fleet-key i.inc { box-shadow: inset 0 0 0 2px var(--lv-bad); }
+/* gauges */
+.hx-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
+.hx-gauge svg { width: 100%; max-width: 180px; height: auto; overflow: visible; }
+.hx-gauge { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; font-size: 13px; }
+.hx-gauge svg { display: block; }
+.hx-gauge-track { fill: none; stroke: var(--line2); stroke-width: 14; stroke-linecap: round; }
+.hx-gauge-zone { fill: none; stroke-width: 14; opacity: 0.22; }
+.hx-gauge-fill { fill: none; stroke-width: 14; }
+.hx-gauge-needle { stroke: var(--ink); stroke-width: 3; stroke-linecap: round; } .hx-gauge-hub { fill: var(--ink); }
+.hx-gauge-val { font-size: 20px; font-weight: 800; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.hx-gauge-word { font-size: 12px; font-weight: 600; } .hx-gauge-word.z-ok { color: var(--good-fg); } .hx-gauge-word.z-warn { color: var(--warn-fg); } .hx-gauge-word.z-bad { color: var(--bad-fg); }
+.hx-gauge .muted { font-size: 11.5px; }
+/* response-time heatmap and capacity */
+.hx-heat { fill: var(--link); }
+.hx-proj { stroke-dasharray: 6 5; opacity: 0.8; }
+/* incident calendar */
+.hx-cal-wrap { overflow-x: auto; display: flex; flex-direction: column; gap: 8px; }
+.hx-cal { fill: var(--c2); cursor: pointer; }
+.hx-cal.none { fill: var(--line2); opacity: 1; }
+.hx-cal.crit { stroke: var(--lv-bad); stroke-width: 2.5; }
+.hx-cal.picked { stroke: var(--ink); stroke-width: 2.5; }
+.hx-cal-key { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink3); }
+.hx-cal-key i { width: 12px; height: 12px; border-radius: 3px; background: var(--c2); display: inline-block; }
+.hx-cal-key i.crit-key { background: transparent; border: 2.5px solid var(--lv-bad); margin-left: 12px; opacity: 1 !important; }

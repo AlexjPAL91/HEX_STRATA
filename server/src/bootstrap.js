@@ -11,6 +11,8 @@ export async function bootstrap(log = console) {
     
     await tx(async (c) => { const ctx = { passwordHash: await hashPassword(password), users: {} }; for (const m of MODULES) if (m.seed) await m.seed(c, ctx); });
     log.info?.('sample data loaded: sign in as alex.jackson@strata.example with ADMIN_PASSWORD (or the default demo password)');
+    // sample monitoring too, in the background so start-up isn't held up
+    import('./monitor/sample.js').then((m) => m.loadSamples((x) => log.info?.(x))).then(() => log.info?.('sample monitoring loaded')).catch((e) => log.error?.(`sample monitoring failed: ${e.message}`));
   }
   if (config.adminEmail && config.adminPassword) {
     const problem = checkPassword(config.adminPassword);

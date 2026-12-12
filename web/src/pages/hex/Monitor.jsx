@@ -5,7 +5,8 @@ import { api } from '../../api.js';
 import { Hero, Card, Stats, Tabs, Notice, Field, Loading, useLoad } from '../../components/ui.jsx';
 import { Icon } from '../../components/icons.jsx';
 import { dateTime, when } from '../../format.js';
-import { LineChart, Spark, fmtUnit, LoadChart, WaitLegend, PlanTree, WAIT_COLOURS } from './charts.jsx';
+import { LineChart, Spark, fmtUnit, LoadChart, WaitLegend, PlanTree, WAIT_COLOURS, Gauge, LatencyHeatmap, CapacityChart, IncidentCalendar, EventLegend, EVENT_KINDS } from './charts.jsx';
+import { HexGrid, FleetHeatmap } from './Fleet.jsx';
 
 export const STATUS = { ok: ['good', 'Up'], warning: ['warn', 'Alert open'], critical: ['bad', 'Critical alert'], down: ['bad', 'Down'], paused: ['neutral', 'Paused'], unknown: ['neutral', 'Waiting for first check'] };
 const SEV = { critical: ['bad', 'Critical'], warning: ['warn', 'Warning'], info: ['info', 'Info'] };
@@ -25,6 +26,8 @@ function useEvery(sec, fn) { useEffect(() => { const t = setInterval(fn, sec * 1
 export function MonitorHome({ page }) {
   const meta = useMeta();
   const [o, reload, err] = useLoad(() => api.get('/api/monitor/overview'));
+  const [view, setViewRaw] = useState(() => { try { return localStorage.getItem('hex.monitorView') || 'cards'; } catch { return 'cards'; } });
+  const setView = (v) => { setViewRaw(v); try { localStorage.setItem('hex.monitorView', v); } catch { /* private mode */ } };
   useEvery(30, reload);
   if (err) return ERR(err);
   if (!o || !meta) return <Loading />;
@@ -43,9 +46,10 @@ export function MonitorHome({ page }) {
           <Tile icon="alert" tone="bad" label="Critical alerts" value={o.incidents.filter((i) => i.severity === 'critical').length} sub={((n) => `on ${n} ${n === 1 ? 'database' : 'databases'}`)(new Set(o.incidents.filter((i) => i.severity === 'critical').map((i) => i.target.id)).size)} to="/hex/incidents" />
           <Tile icon="clock" tone="warn" label="Warnings" value={o.incidents.filter((i) => i.severity === 'warning').length} sub={((n) => `on ${n} ${n === 1 ? 'database' : 'databases'}`)(new Set(o.incidents.filter((i) => i.severity === 'warning').map((i) => i.target.id)).size)} to="/hex/incidents" />
         </div>
-        <div className="hx-cards">
-          {o.targets.map((d) => <TargetCard key={d.id} d={d} meta={meta} />)}
-        </div>
+        <Card title="Databases" end={<Tabs label="View" value={view} onChange={setView} items={[{ id: 'cards', name: 'Cards' }, { id: 'hex', name: 'Hexagons' }, { id: 'heat', name: 'Heatmap' }]} />}>
+          {view === 'cards' ? <div className="hx-cards">{o.targets.map((d) => <TargetCard key={d.id} d={d} meta={meta} />)}</div>
+            : view === 'hex' ? <HexGrid targets={o.targets} /> : <FleetHeatmap />}
+        </Card>
         <ProblemsCard />
         <div className="grid2">
           <Card title="Open incidents" sub={o.incidents.length ? `${o.incidents.length} open or acknowledged` : ''} end={<Link className="link" to="/hex/incidents">All incidents →</Link>}>
@@ -85,7 +89,7 @@ function TargetCard({ d, meta }) {
     ['Transactions', fmtM(meta, 'tps', L.tps)], ['Cache hits', fmtM(meta, 'cache_hit_pct', L.cache_hit_pct)]];
   return (
     <Link className={`hx-card st-${d.status}`} to={`/hex/monDb/${d.id}`}>
-      <span className="hx-card-top"><span className={`hx-led ${d.status}`} aria-hidden="true" /><strong>{d.name}</strong><Pill m={STATUS} k={d.status} /></span>
+      <span className="hx-card-top"><span className={`hx-led ${d.status}`} aria-hidden="true" /><strong>{d.name}</strong>{d.sample && <span className="pill neutral" title="Simulated sample data">Sample</span>}<Pill m={STATUS} k={d.status} /></span>
       <span className="muted hx-card-sub">{meta.engines.find((e) => e.id === d.engine)?.name}{d.estate?.where ? ` · ${d.estate.where}` : d.host ? ` · ${d.host}` : ''}</span>
       {d.status === 'down' ? <span className="hx-err">{d.lastError || 'Not reachable'}</span> : <span className="hx-kv">{kv.map(([k, v]) => <span key={k}><span className="muted">{k}</span><strong>{v}</strong></span>)}</span>}
       <span className="hx-card-foot">
@@ -93,6 +97,29 @@ function TargetCard({ d, meta }) {
         <span className="muted">{d.open.critical + d.open.warning ? <span className="hx-open">{d.open.critical ? `${d.open.critical} critical` : ''}{d.open.critical && d.open.warning ? ' · ' : ''}{d.open.warning ? `${d.open.warning} warning` : ''}</span> : `Checked ${ago(d.lastPoll)}`}</span>
       </span>
     </Link>
+  );
+}
+
+/** Load or remove the sample monitoring data (admins). */
+function SampleCard({ meta, onChange }) {
+  const [st, setSt] = useState(meta.sample?.state || 'none'), [msg, setMsg] = useState(null);
+  useEffect(() => {
+    if (st !== 'loading') return;
+    const t = setInterval(async () => { const m = await api.get('/api/monitor/meta'); setSt(m.sample?.state || 'none'); if (m.sample?.state !== 'loading') { onChange(); if (m.sample?.state === 'failed') setMsg(m.sample.error); } }, 2000);
+    return () => clearInterval(t);
+  }, [st, onChange]);
+  const load = async () => { setMsg(null); await api.post('/api/monitor/sample'); setSt('loading'); };
+  const remove = async () => { if (!window.confirm('Remove the five sample databases, their history, problems, and the sample rows they added to Databases and Pipelines?')) return; await api.del('/api/monitor/sample'); setSt('none'); onChange(); };
+  return (
+    <Card id="sample" title="Sample monitoring data" sub="Five pretend PostgreSQL databases with a week of history, kept live by a simulator">
+      <p style={{ margin: 0 }}>Useful for a demo or to see every screen working before your own databases are added. orders-prod has a lock storm every third hour and a replica that falls behind; billing-pg has a slow full-table read every fourth hour and one query that got slower yesterday. Samples send no notifications and are marked “Sample”.</p>
+      {msg && <Notice kind="error">{msg}</Notice>}
+      <div className="tabs" style={{ alignItems: 'center' }}>
+        {st === 'ready' ? <button className="btn danger" onClick={remove}>Remove sample data</button>
+          : st === 'loading' ? <span className="muted">Loading a week of history… this takes a minute or so.</span>
+          : <button className="btn primary" onClick={load}>Load sample data</button>}
+      </div>
+    </Card>
   );
 }
 
@@ -105,7 +132,7 @@ function GetStarted({ dba }) {
         <li><strong>Add the database</strong> under Monitored databases, test the connection, and save.</li>
         <li><strong>Adjust the alert rules</strong> if the starter set doesn’t fit. They apply to every database unless a rule names one.</li>
       </ol>
-      {dba ? <div><Link className="btn primary" to="/hex/monTargets?add=1"><Icon name="plus" size={16} />Monitor a database</Link></div>
+      {dba ? <div className="tabs"><Link className="btn primary" to="/hex/monTargets?add=1"><Icon name="plus" size={16} />Monitor a database</Link><Link className="btn" to="/hex/monTargets#sample">Or load sample data</Link></div>
         : <p className="muted" style={{ margin: 0 }}>A Hex DBA adds databases to monitor.</p>}
       <p className="muted" style={{ margin: 0 }}>PostgreSQL is ready now. SQL Server, Oracle, MySQL, MongoDB and Snowflake follow, with an agent for databases Hex can’t reach directly.</p>
     </Card>
@@ -167,7 +194,7 @@ export function MonitorDatabase() {
 }
 
 /** Database load: what busy sessions are doing over time; drag across the chart to see what was running then. */
-function LoadCard({ id, range, setRange, meta }) {
+function LoadCard({ id, range, setRange, meta, events, onAddEvent }) {
   const [L, reload] = useLoad(() => api.get(`/api/monitor/targets/${id}/load?range=${range}`), [id, range]);
   const [pick, setPick] = useState(null);
   const [top, setTop] = useState(null);
@@ -177,10 +204,10 @@ function LoadCard({ id, range, setRange, meta }) {
   const last = L?.points[L.points.length - 1];
   return (
     <Card title="Database load" sub="Average sessions busy at once, by what they’re waiting on. Drag across the chart to see what was running."
-      end={<Tabs label="Period" value={range} onChange={(r) => { setPick(null); setRange(r); }} items={meta.ranges.map((r) => ({ id: r, name: r }))} />}>
+      end={<span className="tabs">{onAddEvent && <button className="btn small" onClick={onAddEvent}><Icon name="plus" size={14} />Add event</button>}<Tabs label="Period" value={range} onChange={(r) => { setPick(null); setRange(r); }} items={meta.ranges.map((r) => ({ id: r, name: r }))} /></span>}>
       {!L ? <Loading /> : <>
-        <WaitLegend waits={L.waits} totals={top && top.waits ? top.waits : last} />
-        <LoadChart data={L} onPick={deep ? setPick : null} picked={pick} height={230} />
+        <div className="hx-legrow"><WaitLegend waits={L.waits} totals={top && top.waits ? top.waits : last} /><EventLegend events={events} /></div>
+        <LoadChart data={L} onPick={deep ? setPick : null} picked={pick} height={230} events={events} />
         {!deep && <span className="muted" style={{ fontSize: 12 }}>Analysts and DBAs can drag across the chart to see the queries behind the load.</span>}
         {pick && <div className="hx-pickbox">
           <div className="hx-pickhead"><strong>{pick.from.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} – {pick.to.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</strong>
@@ -198,9 +225,73 @@ function LoadCard({ id, range, setRange, meta }) {
   );
 }
 
+/** Gauges: connections, cache hits, storage used and load against normal. */
+function AtAGlance({ d }) {
+  const L = d.latest;
+  const [cap] = useLoad(() => api.get(`/api/monitor/targets/${d.target.id}/capacity`), [d.target.id]);
+  const conRule = d.rules.find((r) => r.metric === 'connections_pct' && r.kind !== 'baseline' && r.enabled)?.threshold ?? 85;
+  const ok = 'var(--lv-ok)', warn = 'var(--lv-warn)', bad = 'var(--lv-bad)';
+  return (
+    <Card title="At a glance" sub="Where each reading sits against its limits">
+      <div className="hx-gauges">
+        <Gauge label="Connections used" value={L.connections_pct ?? null} zones={[[0, conRule * 0.8, ok, 'Plenty free', 'ok'], [conRule * 0.8, conRule, warn, 'Getting full', 'warn'], [conRule, 100, bad, 'Nearly full', 'bad']]} />
+        <Gauge label="Cache hits" min={50} value={L.cache_hit_pct ?? null} zones={[[0, 90, bad, 'Reading disk a lot', 'bad'], [90, 97, warn, 'Some disk reads', 'warn'], [97, 100, ok, 'Mostly memory', 'ok']]} />
+        <Gauge label="Storage used" value={cap?.usedPct ?? null} zones={[[0, 75, ok, 'Room to grow', 'ok'], [75, 90, warn, 'Plan ahead', 'warn'], [90, 100, bad, 'Nearly full', 'bad']]} sub={cap && !cap.limit ? 'Set a storage limit in Settings' : null} />
+        <Gauge label="Transaction ID age" value={L.xid_age_pct ?? null} zones={[[0, 40, ok, 'Healthy', 'ok'], [40, 60, warn, 'Watch vacuum', 'warn'], [60, 100, bad, 'Wraparound risk', 'bad']]} />
+      </div>
+    </Card>
+  );
+}
+
+function Capacity({ id }) {
+  const [c] = useLoad(() => api.get(`/api/monitor/targets/${id}/capacity`), [id]);
+  if (!c) return <Card title="Storage forecast"><Loading /></Card>;
+  const gb = (b) => fmtUnit('bytes', b);
+  const headline = c.daysToFull !== null ? `Full in about ${Math.round(c.daysToFull)} days (${new Date(c.fullOn).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`
+    : c.perDay !== null ? (c.perDay > 0 ? `Growing ${gb(c.perDay)} a day` : 'Not growing') : 'Fills in from the second day';
+  return (
+    <Card title="Storage forecast" sub={headline}>
+      <CapacityChart data={c} />
+      <div className="strata-mini" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>{[['Now', gb(c.now)], ['In 30 days', c.in30 !== null ? gb(c.in30) : '—'], ['In 90 days', c.in90 !== null ? gb(c.in90) : '—']].map(([k, v]) => <div key={k}><span className="muted">{k}</span><strong>{v}</strong></div>)}</div>
+      {!c.limit && <span className="muted" style={{ fontSize: 12 }}>Add the database’s storage limit under Settings to see when it fills up.</span>}
+    </Card>
+  );
+}
+
+function Latency({ id }) {
+  const [range, setRange] = useState('24h');
+  const [L] = useLoad(() => api.get(`/api/monitor/targets/${id}/latency?range=${range}`), [id, range]);
+  return (
+    <Card title="Time per call" sub="How long calls took, over time: each square is a band of call times, darker where there were more calls. A second band higher up means some calls got slow."
+      end={<Tabs label="Period" value={range} onChange={setRange} items={['6h', '24h', '7d'].map((r) => ({ id: r, name: r }))} />}>
+      {!L ? <Loading /> : <LatencyHeatmap data={L} height={210} />}
+    </Card>
+  );
+}
+
+function AddEvent({ targetId, onDone }) {
+  const [e, setE] = useState({ kind: 'deploy', title: '', detail: '', everywhere: false, at: '' }), [msg, setMsg] = useState(null);
+  const save = async () => { try { await api.post('/api/monitor/events', { targetId: e.everywhere ? null : targetId, kind: e.kind, title: e.title, detail: e.detail, at: e.at ? new Date(e.at).toISOString() : undefined }); onDone(); } catch (x) { setMsg(x.message); } };
+  return (
+    <Card title="Add an event" sub="It shows as a marker on every chart, so changes can be lined up with what happened next">
+      <div className="hx-form">
+        <Field label="What"><select value={e.kind} onChange={(x) => setE({ ...e, kind: x.target.value })}>{Object.entries(EVENT_KINDS).filter(([k]) => k !== 'restart').map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+        <Field label="Title"><input value={e.title} onChange={(x) => setE({ ...e, title: x.target.value })} placeholder="e.g. orders-api v4.13" /></Field>
+        <Field label="When" hint="Leave empty for now"><input type="datetime-local" value={e.at} onChange={(x) => setE({ ...e, at: x.target.value })} /></Field>
+        <Field label="Details"><input value={e.detail} onChange={(x) => setE({ ...e, detail: x.target.value })} /></Field>
+      </div>
+      <label className="hx-check"><input type="checkbox" checked={e.everywhere} onChange={(x) => setE({ ...e, everywhere: x.target.checked })} /> Affects every database</label>
+      {msg && <Notice kind="error">{msg}</Notice>}
+      <div className="tabs"><button className="btn primary" disabled={!e.title.trim()} onClick={save}>Add event</button><button className="btn" onClick={onDone}>Cancel</button></div>
+    </Card>
+  );
+}
+
 function Overview({ d, meta }) {
   const T = d.target, L = d.latest, I = d.info;
   const [range, setRange] = useState('1h');
+  const [events, reloadEvents] = useLoad(() => api.get(`/api/monitor/events?target=${T.id}&from=${new Date(Date.now() - 15 * 86400e3).toISOString()}`), [T.id]);
+  const [adding, setAdding] = useState(false);
   const shown = CHARTS.filter(([m]) => m !== 'replication_lag_sec' || L.replication_lag_sec !== undefined);
   const [s, reload] = useLoad(() => api.get(`/api/monitor/targets/${T.id}/series?range=${range}&metrics=${shown.map((c) => c[0]).join(',')}`), [T.id, range, shown.length]);
   useEvery(60, reload);
@@ -208,7 +299,8 @@ function Overview({ d, meta }) {
   const thr = useMemo(() => { const o = {}; for (const r of d.rules) if (r.enabled && r.kind !== 'baseline' && r.op.startsWith('>') && (o[r.metric] === undefined || r.threshold < o[r.metric])) o[r.metric] = r.threshold; return o; }, [d.rules]);
   return (
     <>
-      <LoadCard id={T.id} range={range} setRange={setRange} meta={meta} />
+      {adding && <AddEvent targetId={T.id} onDone={() => { setAdding(false); reloadEvents(); }} />}
+      <LoadCard id={T.id} range={range} setRange={setRange} meta={meta} events={events} onAddEvent={meta.role !== 'viewer' ? () => setAdding(true) : null} />
       <Stats items={[
         { k: 'RESPONSE', v: fmtM(meta, 'response_ms', L.response_ms), s: 'to connect and run the checks' },
         { k: 'CONNECTIONS', v: L.connections === undefined ? '—' : `${L.server_connections ?? L.connections} of ${I?.maxConnections ?? '?'}`, s: `${L.connections ?? 0} to this database · ${fmtM(meta, 'active_sessions', L.active_sessions)} running a query` },
@@ -216,10 +308,15 @@ function Overview({ d, meta }) {
         { k: 'CACHE HITS', v: fmtM(meta, 'cache_hit_pct', L.cache_hit_pct), s: 'reads served from memory' },
         { k: 'SIZE', v: fmtM(meta, 'db_size_bytes', L.db_size_bytes), s: I ? `${I.role === 'replica' ? 'Replica' : 'Primary'} · ${I.version}` : '' },
       ]} />
-      <Card title="Over time" sub="The shaded band is what’s normal for this database at that hour; red dots fall outside it. A dashed line is a fixed alert rule." end={<Tabs label="Period" value={range} onChange={setRange} items={meta.ranges.map((r) => ({ id: r, name: r }))} />}>
+      <div className="grid2">
+        <AtAGlance d={d} />
+        <Capacity id={T.id} />
+      </div>
+      <Latency id={T.id} />
+      <Card title="Over time" sub={<>The shaded band is what’s normal for this database at that hour; red dots fall outside it. A dashed line is a fixed alert rule. <EventLegend events={events} /></>} end={<Tabs label="Period" value={range} onChange={setRange} items={meta.ranges.map((r) => ({ id: r, name: r }))} />}>
         {!s ? <Loading /> : <div className="hx-grid">{shown.map(([m, name]) => (
           <div key={m} className="hx-panel"><div className="hx-panel-head"><strong>{name}</strong><span className="muted">{fmtM(meta, m, L[m])}</span></div>
-            <LineChart points={s.series[m]} from={s.from} to={s.to} step={s.step} unit={meta.metrics[m].unit} threshold={thr[m] ?? null} band={s.bands?.[m] || null} label={name} max={m.endsWith('_pct') && m !== 'xid_age_pct' ? 100 : null} height={140} /></div>))}</div>}
+            <LineChart points={s.series[m]} from={s.from} to={s.to} step={s.step} unit={meta.metrics[m].unit} threshold={thr[m] ?? null} band={s.bands?.[m] || null} events={events} label={name} max={m.endsWith('_pct') && m !== 'xid_age_pct' ? 100 : null} height={140} /></div>))}</div>}
       </Card>
       {I && <Card title="Server">
         <div className="strata-mini" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>{[['Version', I.version], ['Role', I.role === 'replica' ? 'Replica (read-only)' : 'Primary'], ['Running since', dateTime(I.started)],
@@ -392,13 +489,18 @@ export function MonitorIncidents({ page }) {
 function IncidentTable({ page }) {
   const start = new URLSearchParams(window.location.search).get('status') || 'live';
   const [st, setSt] = useState(start);
-  const [r, reload, err] = useLoad(() => api.get(`/api/monitor/incidents?status=${st}`), [st]);
+  const [day, setDay] = useState(null);
+  const [r, reload, err] = useLoad(() => api.get(`/api/monitor/incidents?status=${day ? 'all' : st}${day ? `&day=${day}` : ''}`), [st, day]);
+  const [cal] = useLoad(() => api.get('/api/monitor/incidents/calendar?days=182'));
   useEvery(30, reload);
   if (err) return ERR(err);
   return (
     <>
       <Hero eyebrow="Hex · Monitoring" title={page.title} sub={page.sub}><Link className="btn" to="/hex/alertRules">Alert rules</Link></Hero>
-      <Card title="Incidents" end={r && <Tabs label="Show" value={st} onChange={setSt} items={[{ id: 'live', name: 'Not resolved', count: r.counts.live }, { id: 'open', name: 'Open', count: r.counts.open },
+      <Card title="Incidents by day" sub="The last 26 weeks. Select a day to list its incidents.">
+        {!cal ? <Loading /> : <IncidentCalendar data={cal} picked={day} onPick={setDay} />}
+      </Card>
+      <Card title={day ? `Incidents on ${new Date(day + 'T12:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}` : 'Incidents'} end={day ? <button className="link" onClick={() => setDay(null)}>Show all</button> : r && <Tabs label="Show" value={st} onChange={setSt} items={[{ id: 'live', name: 'Not resolved', count: r.counts.live }, { id: 'open', name: 'Open', count: r.counts.open },
         { id: 'acknowledged', name: 'Acknowledged', count: r.counts.acknowledged }, { id: 'resolved', name: 'Resolved', count: r.counts.resolved }, { id: 'all', name: 'All' }]} />}>
         {!r ? <Loading /> : <div className="table-wrap" style={{ maxHeight: 680 }}><table className="data">
           <thead><tr><th>Severity</th><th>Incident</th><th>Database</th><th>Status</th><th>Opened</th><th className="num">How long</th><th className="num">Now · worst</th><th>Who</th></tr></thead>
@@ -544,12 +646,13 @@ export function MonitorTargets({ page }) {
         <div className="table-wrap"><table className="data"><thead><tr><th>Database</th><th>Engine</th><th>Connects to</th><th>Every</th><th>Status</th><th>Last check</th>{dba && <th />}</tr></thead>
           <tbody>{list.targets.map((t) => <tr key={t.id}>
             <td><Link className="link" to={`/hex/monDb/${t.id}`}><strong>{t.name}</strong></Link>{t.estate && <div className="muted" style={{ fontSize: 12 }}>Estate: {t.estate.name}</div>}</td>
-            <td>{meta.engines.find((e) => e.id === t.engine)?.name}</td><td className="mono" style={{ fontSize: 12.5 }}>{t.mode === 'agent' ? 'Through a Hex agent' : `${t.username}@${t.host}:${t.port || ''}/${t.dbname}`}</td>
+            <td>{meta.engines.find((e) => e.id === t.engine)?.name}</td><td className="mono" style={{ fontSize: 12.5 }}>{t.sample ? 'Simulated sample data' : t.mode === 'agent' ? 'Through a Hex agent' : `${t.username}@${t.host}:${t.port || ''}/${t.dbname}`}</td>
             <td>{t.interval >= 60 ? `${t.interval / 60} min` : `${t.interval} s`}</td><td><Pill m={STATUS} k={t.status} />{t.status === 'down' && <div className="hx-err" style={{ fontSize: 12, maxWidth: 280 }}>{t.lastError}</div>}</td>
             <td>{ago(t.lastPoll)}</td>
-            {dba && <td style={{ whiteSpace: 'nowrap' }}><button className="btn small" onClick={() => { setEdit({ ...t, password: '' }); window.scrollTo(0, 0); }}>Change</button></td>}</tr>)}
+            {dba && <td style={{ whiteSpace: 'nowrap' }}>{t.sample ? <span className="pill neutral">Sample</span> : <button className="btn small" onClick={() => { setEdit({ ...t, password: '' }); window.scrollTo(0, 0); }}>Change</button>}</td>}</tr>)}
             {!list.targets.length && <tr><td colSpan={7} className="muted">Nothing monitored yet.</td></tr>}</tbody></table></div>
       </Card>
+      {meta.keySource && <SampleCard meta={meta} onChange={reload} />}
       {meta.keySource && <Card title="Keeping readings">
         <div className="tabs" style={{ alignItems: 'center' }}><span>Keep every reading for</span>
           <input className="input" type="number" min="1" max="400" style={{ width: 90 }} value={ret ?? meta.settings.retentionDays} onChange={(e) => setRet(e.target.value)} /><span>days</span>
@@ -566,7 +669,7 @@ function TargetForm({ start, meta, onDone, onCancel }) {
   const [sql] = useLoad(() => api.get(`/api/monitor/setup-sql?engine=${meta.engines.find((e) => e.id === t.engine)?.ready ? t.engine : 'postgres'}&db=${encodeURIComponent(t.dbname || '')}`), [t.engine, t.dbname]);
   const set = (k) => (e) => setT({ ...t, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const eng = meta.engines.find((e) => e.id === t.engine);
-  const body = () => ({ ...t, port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined });
+  const body = () => ({ ...t, port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined, storageLimitGb: t.storageLimitGb ? Number(t.storageLimitGb) : null });
   const run = async () => { setBusy(true); setTest(null); try { setTest(await api.post('/api/monitor/test', { ...body(), id: t.id })); } catch (e) { setTest({ ok: false, error: e.message }); } setBusy(false); };
   const save = async () => { setBusy(true); setMsg(null); try { const r = t.id ? await api.put(`/api/monitor/targets/${t.id}`, body()) : await api.post('/api/monitor/targets', body()); onDone(r); } catch (e) { setMsg(e.message); } setBusy(false); };
   const del = async () => { if (!window.confirm(`Stop monitoring ${t.name}? Its readings and incidents are removed.`)) return; await api.del(`/api/monitor/targets/${t.id}`); onDone(null); };
@@ -585,6 +688,7 @@ function TargetForm({ start, meta, onDone, onCancel }) {
           <Field label="Login"><input value={t.username} onChange={set('username')} autoComplete="off" /></Field>
           <Field label="Password" hint={t.id && t.hasPassword ? 'Leave empty to keep the saved one' : 'Encrypted when saved; never shown again'}><input type="password" value={t.password} onChange={set('password')} autoComplete="new-password" /></Field>
           <Field label="Encryption (TLS)"><select value={t.ssl} onChange={set('ssl')}><option value="prefer">Use if the server offers it</option><option value="require">Require</option><option value="verify">Require and verify the certificate</option><option value="disable">Off</option></select></Field>
+          <Field label="Storage limit (GB)" hint="Its disk or plan size, for the storage forecast"><input type="number" min="0" step="any" value={t.storageLimitGb ?? ''} onChange={set('storageLimitGb')} /></Field>
           <Field label="Check every"><select value={t.interval} onChange={set('interval')}>{[15, 30, 60, 120, 300, 600, 900].map((s) => <option key={s} value={s}>{s >= 60 ? `${s / 60} min` : `${s} s`}</option>)}</select></Field>
         </div>
         <label className="hx-check"><input type="checkbox" checked={t.enabled} onChange={set('enabled')} /> Checking is on</label>

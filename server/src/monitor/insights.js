@@ -14,6 +14,9 @@ const FLOOR = { response_ms: 5, connections: 1, connections_pct: 1, active_sessi
 export const howOf = (d) => { const x = new Date(d); return x.getUTCDay() * 24 + x.getUTCHours(); };
 
 /**
+ * Learn what's normal from the readings, robustly: the median, and a spread from the middle half of the readings
+ * (interquartile range ÷ 1.349, the standard deviation of a normal distribution), so trouble that recurs now and then
+ * doesn't get learned as normal.
  * Learn what's normal from the readings: per metric and hour of the week over the last 4 weeks,
  * and over all hours of the last 7 days as a fallback while history is short. Runs hourly.
  */
@@ -23,9 +26,11 @@ export async function learnBaselines(targetId = null) {
       WHERE at > now() - interval '28 days' AND metric = ANY($1) AND value IS NOT NULL AND ($2::int IS NULL OR target_id = $2)),
     rows AS (
       SELECT target_id, metric, (extract(dow FROM at AT TIME ZONE 'UTC') * 24 + extract(hour FROM at AT TIME ZONE 'UTC'))::int AS how,
-        avg(value) AS mean, coalesce(stddev_samp(value), 0) AS sd, count(*)::int AS n FROM src GROUP BY 1, 2, 3
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY value) AS mean,
+        (percentile_cont(0.75) WITHIN GROUP (ORDER BY value) - percentile_cont(0.25) WITHIN GROUP (ORDER BY value)) / 1.349 AS sd, count(*)::int AS n FROM src GROUP BY 1, 2, 3
       UNION ALL
-      SELECT target_id, metric, -1, avg(value), coalesce(stddev_samp(value), 0), count(*)::int FROM src WHERE at > now() - interval '7 days' GROUP BY 1, 2),
+      SELECT target_id, metric, -1, percentile_cont(0.5) WITHIN GROUP (ORDER BY value),
+        (percentile_cont(0.75) WITHIN GROUP (ORDER BY value) - percentile_cont(0.25) WITHIN GROUP (ORDER BY value)) / 1.349, count(*)::int FROM src WHERE at > now() - interval '7 days' GROUP BY 1, 2),
     up AS (
       INSERT INTO mon_baselines (target_id, metric, how, mean, sd, n, updated_at) SELECT target_id, metric, how, mean, sd, n, now() FROM rows
       ON CONFLICT (target_id, metric, how) DO UPDATE SET mean = EXCLUDED.mean, sd = EXCLUDED.sd, n = EXCLUDED.n, updated_at = now() RETURNING 1)

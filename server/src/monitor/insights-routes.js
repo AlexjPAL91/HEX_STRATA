@@ -6,6 +6,7 @@ import { open } from './secrets.js';
 import { COLLECTORS, METRICS, fmt } from './index.js';
 import { baselinesOf, normalAt, edgesOf, pickRoot, learnBaselines, touchProblem } from './insights.js';
 import { WAIT_CLASSES } from './collectors/postgres.js';
+import { config } from '../config.js';
 
 export const RANGES = { '1h': [3600, 60], '6h': [6 * 3600, 300], '24h': [86400, 900], '7d': [7 * 86400, 3600], '14d': [14 * 86400, 7200] };
 const id = (req) => Number(req.params.id) || 0;
@@ -160,6 +161,8 @@ export default async function insightRoutes(app, { member, analyst, dba }) {
     return { ok: true, resolved: live.length };
   });
 
+  await visualRoutes(app, { member, analyst, dba });
+
   app.post('/api/monitor/baselines/learn', { preHandler: dba }, async () => ({ updated: await learnBaselines() }));
 
   /* ---- topology ---- */
@@ -215,5 +218,106 @@ export default async function insightRoutes(app, { member, analyst, dba }) {
       }
     }
     return { at: new Date(), nodes, links };
+  });
+}
+
+/* ---------- Wave 1 visuals: fleet heatmap, response-time heatmap, capacity forecast, incident calendar, events ---------- */
+// fleet heatmap columns: which way is bad for each
+export const FLEET = [['db_load', 'up'], ['response_ms', 'up'], ['connections_pct', 'up'], ['tps', 'down'], ['cache_hit_pct', 'down'], ['blocked_sessions', 'up'], ['longest_query_sec', 'up'], ['replication_lag_sec', 'up']];
+const LAT_EDGES = [0.1, 0.3, 1, 3, 10, 30, 100, 300, 1000, 3000];
+const LAT_STEP = { '1h': 300, '6h': 900, '24h': 1800, '7d': 3 * 3600, '14d': 6 * 3600 };
+const EVENT_KINDS = ['deploy', 'config', 'maintenance', 'restart', 'note'];
+
+export async function visualRoutes(app, { member, analyst, dba }) {
+  app.get('/api/monitor/fleet', { preHandler: member }, async () => {
+    const ts = await many('SELECT id, name, enabled, state, mode FROM mon_targets ORDER BY name');
+    const ids = ts.map((t) => t.id), metrics = FLEET.map((f) => f[0]);
+    const last = await many(`SELECT DISTINCT ON (target_id, metric) target_id, metric, value FROM mon_points
+      WHERE target_id = ANY($1) AND metric = ANY($2) AND at > now() - interval '1 hour' ORDER BY target_id, metric, at DESC`, [ids, metrics]);
+    const bl = {};
+    for (const b of await many('SELECT target_id, metric, how, mean, sd, n FROM mon_baselines WHERE target_id = ANY($1) AND metric = ANY($2)', [ids, metrics])) ((bl[b.target_id] ||= {})[b.metric] ||= {})[b.how] = b;
+    const live = await many("SELECT target_id, metric, severity FROM mon_incidents WHERE status <> 'resolved' AND target_id = ANY($1)", [ids]);
+    const now = new Date();
+    return {
+      columns: FLEET.map(([m, dir]) => ({ metric: m, name: METRICS[m]?.name || m, unit: METRICS[m]?.unit, bad: dir })),
+      rows: ts.map((t) => ({
+        id: t.id, name: t.name, sample: t.mode === 'sample', down: t.enabled && t.state === 'down', paused: !t.enabled,
+        cells: FLEET.map(([m, dir]) => {
+          const v = last.find((x) => x.target_id === t.id && x.metric === m)?.value;
+          if (v === undefined || v === null) return { metric: m, v: null };
+          const nrm = normalAt(bl[t.id], m, now, 2);
+          const z = nrm ? Math.max(0, ((dir === 'up' ? v - nrm.mean : nrm.mean - v) / nrm.sd)) : null;
+          const inc = live.find((x) => x.target_id === t.id && x.metric === m);
+          return { metric: m, v, text: fmt(m, v), z, normal: nrm ? { lo: nrm.lo, hi: nrm.hi, text: `${fmt(m, nrm.lo)}–${fmt(m, nrm.hi)}` } : null, incident: inc?.severity || null };
+        }),
+      })),
+    };
+  });
+
+  app.get('/api/monitor/targets/:id/latency', { preHandler: member }, async (req) => {
+    const b = parse(z.object({ range: z.enum(Object.keys(RANGES)).default('24h') }), req.query);
+    const [span] = RANGES[b.range], step = LAT_STEP[b.range];
+    const rows = await many(`SELECT date_bin(make_interval(secs => $2), bucket, ${EPOCH}) AS t, calls, total_ms FROM mon_query_stats
+      WHERE target_id = $1 AND bucket > now() - make_interval(secs => $3) AND calls > 0`, [id(req), step, span]);
+    const cols = new Map();
+    for (const r of rows) {
+      const k = r.t.toISOString();
+      if (!cols.has(k)) cols.set(k, { t: r.t, counts: new Array(LAT_EDGES.length + 1).fill(0), calls: 0 });
+      const mean = r.total_ms / Number(r.calls);
+      let bin = LAT_EDGES.findIndex((e) => mean < e);
+      if (bin < 0) bin = LAT_EDGES.length;
+      const c = cols.get(k);
+      c.counts[bin] += Number(r.calls); c.calls += Number(r.calls);
+    }
+    const list = [...cols.values()].sort((a, b) => a.t - b.t);
+    return { range: b.range, step, from: new Date(Date.now() - span * 1000), to: new Date(), edges: LAT_EDGES, cols: list, max: Math.max(1, ...list.flatMap((c) => c.counts)) };
+  });
+
+  app.get('/api/monitor/targets/:id/capacity', { preHandler: member }, async (req) => {
+    const t = await one('SELECT id, options FROM mon_targets WHERE id = $1', [id(req)]);
+    if (!t) throw notFound();
+    const days = await many(`SELECT date_trunc('day', at) AS d, max(value) AS v FROM mon_points WHERE target_id = $1 AND metric = 'db_size_bytes' AND at > now() - interval '30 days' GROUP BY 1 ORDER BY 1`, [t.id]);
+    const latest = await one(`SELECT at, value FROM mon_points WHERE target_id = $1 AND metric = 'db_size_bytes' ORDER BY at DESC LIMIT 1`, [t.id]);
+    const limitGb = Number(t.options?.storageLimitGb) || null, limit = limitGb ? limitGb * 1024 ** 3 : null;
+    let perDay = null;
+    if (days.length >= 2) { // least-squares slope over the daily sizes
+      const xs = days.map((d) => new Date(d.d).getTime() / 86400e3), ys = days.map((d) => d.v), n = xs.length;
+      const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+      const den = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+      perDay = den ? xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / den : 0;
+    }
+    const now = latest?.value ?? null;
+    const daysToFull = limit && now !== null && perDay > 0 ? Math.max(0, (limit - now) / perDay) : null;
+    const horizon = Math.min(180, Math.max(30, daysToFull ? Math.ceil(daysToFull * 1.15) : 90));
+    const projection = now !== null && perDay !== null ? [[new Date(latest.at), now], [new Date(new Date(latest.at).getTime() + horizon * 86400e3), now + perDay * horizon]] : [];
+    return { history: days.map((d) => [d.d, d.v]), now, at: latest?.at || null, perDay, limit, limitGb, usedPct: limit && now !== null ? (100 * now) / limit : null,
+      daysToFull, fullOn: daysToFull !== null ? new Date(Date.now() + daysToFull * 86400e3) : null, in30: now !== null && perDay !== null ? now + perDay * 30 : null, in90: now !== null && perDay !== null ? now + perDay * 90 : null, projection };
+  });
+
+  app.get('/api/monitor/incidents/calendar', { preHandler: member }, async (req) => {
+    const b = parse(z.object({ days: z.coerce.number().int().min(28).max(400).default(182), target: z.coerce.number().int().optional() }), req.query);
+    const rows = await many(`SELECT to_char(opened_at AT TIME ZONE $3, 'YYYY-MM-DD') AS d, severity, count(*)::int AS n FROM mon_incidents
+      WHERE opened_at > now() - make_interval(days => $1) AND ($2::int IS NULL OR target_id = $2) GROUP BY 1, 2`, [b.days, b.target ?? null, config.timezone]);
+    const by = {};
+    for (const r of rows) { const d = (by[r.d] ||= { d: r.d, critical: 0, warning: 0, info: 0 }); d[r.severity] = r.n; }
+    return { days: b.days, timezone: config.timezone, items: Object.values(by).sort((a, c) => a.d.localeCompare(c.d)) };
+  });
+
+  app.get('/api/monitor/events', { preHandler: member }, async (req) => {
+    const b = parse(z.object({ target: z.coerce.number().int().optional(), from: z.coerce.date().optional(), to: z.coerce.date().optional() }), req.query);
+    const rows = await many(`SELECT e.*, u.name AS who, t.name AS target FROM mon_events e LEFT JOIN users u ON u.id = e.created_by LEFT JOIN mon_targets t ON t.id = e.target_id
+      WHERE ($1::int IS NULL OR e.target_id = $1 OR e.target_id IS NULL) AND e.at >= coalesce($2::timestamptz, now() - interval '30 days') AND e.at <= coalesce($3::timestamptz, now() + interval '1 day')
+      ORDER BY e.at DESC LIMIT 500`, [b.target ?? null, b.from ?? null, b.to ?? null]);
+    return rows.map((e) => ({ id: e.id, targetId: e.target_id, target: e.target, at: e.at, kind: e.kind, title: e.title, detail: e.detail, source: e.source, who: e.who }));
+  });
+  app.post('/api/monitor/events', { preHandler: analyst }, async (req) => {
+    const b = parse(z.object({ targetId: z.coerce.number().int().nullable().optional(), at: z.coerce.date().optional(), kind: z.enum(EVENT_KINDS), title: z.string().trim().min(1).max(200), detail: z.string().max(2000).default('') }), req.body);
+    const e = await one('INSERT INTO mon_events (target_id, at, kind, title, detail, source, created_by) VALUES ($1, coalesce($2, now()), $3, $4, $5, $6, $7) RETURNING id', [b.targetId || null, b.at || null, b.kind, b.title, b.detail, 'person', req.user.id]);
+    return { id: e.id };
+  });
+  app.delete('/api/monitor/events/:id', { preHandler: dba }, async (req) => {
+    const e = await one('DELETE FROM mon_events WHERE id = $1 RETURNING id', [id(req)]);
+    if (!e) throw notFound();
+    return { ok: true };
   });
 }

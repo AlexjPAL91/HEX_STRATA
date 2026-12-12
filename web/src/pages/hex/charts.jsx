@@ -31,7 +31,7 @@ const niceMax = (v) => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.l
 const tLabel = (d, span) => (span > 2 * 86400e3 ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
 
 /** points: [[time, value]], from/to: the window, step: seconds between buckets (gaps longer than 2.5 steps break the line). */
-export function LineChart({ points, from, to, step = 60, unit = 'n', threshold = null, height = 150, label, max: fixedMax = null, band = null }) {
+export function LineChart({ points, from, to, step = 60, unit = 'n', threshold = null, height = 150, label, max: fixedMax = null, band = null, events = null }) {
   const [ref, W] = useWidth();
   const [hover, setHover] = useState(null);
   const pad = { l: 52, r: 12, t: 10, b: 22 }, H = height, iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
@@ -73,8 +73,9 @@ export function LineChart({ points, from, to, step = 60, unit = 'n', threshold =
         {segs.map((s, i) => s.length === 1
           ? <circle key={i} cx={s[0][0]} cy={s[0][1]} r={3} className="hx-dot" />
           : <polyline key={i} points={s.map((p) => p.join(',')).join(' ')} className="hx-line" />)}
-        {band?.length > 1 && pts.filter(([t, v]) => { if (v === null) return false; const b = band.reduce((best, c) => (Math.abs(new Date(c[0]) - t) < Math.abs(new Date(best[0]) - t) ? c : best), band[0]); return v > b[2] || v < b[1]; })
+        {band?.length > 1 && pts.filter(([t, v]) => { if (v === null) return false; const b = band.reduce((best, c) => (Math.abs(new Date(c[0]) - t) < Math.abs(new Date(best[0]) - t) ? c : best), band[0]); const pad4 = (b[2] - b[1]) / 4; return v > b[2] + pad4 || v < b[1] - pad4; })
           .map(([t, v]) => <circle key={t} cx={x(t)} cy={y(v)} r={3.5} className="hx-anom" />)}
+        <EventMarks events={events} x={x} t0={t0} t1={t1} top={pad.t} bottom={pad.t + ih} />
         {hover && <g><line x1={x(hover[0])} x2={x(hover[0])} y1={pad.t} y2={pad.t + ih} className="hx-cross" /><circle cx={x(hover[0])} cy={y(hover[1])} r={4.5} className="hx-dot hx-dot-hover" /></g>}
         {!vals.length && <text x={pad.l + iw / 2} y={pad.t + ih / 2} textAnchor="middle" className="hx-axis">No readings in this period</text>}
       </svg>
@@ -97,7 +98,7 @@ export const WAIT_COLOURS = { CPU: 'var(--c1)', IO: 'var(--c2)', Lock: 'var(--c3
 export const WAIT_ABOUT = { CPU: 'Running on CPU', IO: 'Reading or writing disk', Lock: 'Waiting for another session’s lock', LWLock: 'Waiting on internal memory locks',
   IPC: 'Waiting on other server processes', Client: 'Waiting for the application', Other: 'Timeouts, buffer pins and the rest' };
 
-export function LoadChart({ data, height = 220, onPick, picked }) {
+export function LoadChart({ data, height = 220, onPick, picked, events = null }) {
   const [ref, W] = useWidth();
   const [hover, setHover] = useState(null), [drag, setDrag] = useState(null);
   const pad = { l: 44, r: 12, t: 10, b: 22 }, H = height, iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
@@ -142,6 +143,7 @@ export function LoadChart({ data, height = 220, onPick, picked }) {
         {xt.map((t, i) => <text key={t} x={x(t)} y={H - 5} textAnchor={i === 0 ? 'start' : i === 4 ? 'end' : 'middle'} className="hx-axis">{tLabel(new Date(t), span)}</text>)}
         {data.band?.length > 1 && <path className="hx-band" d={`M${data.band.map((b) => `${x(new Date(b[0]).getTime())},${y(b[2])}`).join('L')}L${data.band.slice().reverse().map((b) => `${x(new Date(b[0]).getTime())},${y(b[1])}`).join('L')}Z`} />}
         {layers}
+        <EventMarks events={events} x={x} t0={t0} t1={t1} top={pad.t} bottom={pad.t + ih} />
         {sel && <rect x={sel[0]} y={pad.t} width={Math.max(2, sel[1] - sel[0])} height={ih} className="hx-pick" />}
         {hover && <line x1={x(hover.t)} x2={x(hover.t)} y1={pad.t} y2={pad.t + ih} className="hx-cross" />}
         {!pts.length && <text x={pad.l + iw / 2} y={pad.t + ih / 2} textAnchor="middle" className="hx-axis">No load samples in this period yet</text>}
@@ -181,4 +183,121 @@ export function PlanTree({ plan }) {
     );
   };
   return <ul className="hx-plan"><Node n={root} depth={0} /></ul>;
+}
+
+/* ---------- Event markers: deploys, config changes, maintenance, restarts and notes on the time axis ---------- */
+export const EVENT_KINDS = { deploy: ['Deploy', 'var(--c1)'], config: ['Config change', 'var(--c7)'], maintenance: ['Maintenance', 'var(--ink3)'], restart: ['Restart', 'var(--c2)'], note: ['Note', 'var(--c3)'] };
+function EventMarks({ events, x, t0, t1, top, bottom }) {
+  if (!events?.length) return null;
+  return <g className="hx-events">{events.filter((e) => { const t = new Date(e.at).getTime(); return t >= t0 && t <= t1; }).map((e) => {
+    const ex = x(new Date(e.at).getTime()), c = EVENT_KINDS[e.kind]?.[1] || 'var(--ink3)';
+    return <g key={e.id}><line x1={ex} x2={ex} y1={top} y2={bottom} stroke={c} strokeWidth="1.2" strokeDasharray="3 3" opacity="0.8" />
+      <rect x={ex - 4.5} y={top - 4.5} width="9" height="9" transform={`rotate(45 ${ex} ${top})`} fill={c} stroke="var(--surface)" strokeWidth="1.5"><title>{`${EVENT_KINDS[e.kind]?.[0] || e.kind}: ${e.title}${e.target ? ` · ${e.target}` : ''} · ${new Date(e.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}</title></rect></g>;
+  })}</g>;
+}
+export const EventLegend = ({ events }) => {
+  const kinds = [...new Set((events || []).map((e) => e.kind))];
+  return kinds.length ? <span className="hx-legend hx-evlegend">{kinds.map((k) => <span key={k}><i style={{ background: EVENT_KINDS[k]?.[1], transform: 'rotate(45deg) scale(0.8)' }} />{EVENT_KINDS[k]?.[0]}</span>)}</span> : null;
+};
+
+/* ---------- Gauge: a half dial with its zones, the reading as a needle ---------- */
+export function Gauge({ value, min = 0, max = 100, unit = 'pct', label, zones = [], sub }) {
+  const W = 180, H = 112, cx = 90, cy = 96, r = 72;
+  const clamp = (v) => Math.max(min, Math.min(max, v));
+  const ang = (v) => Math.PI * (1 - (clamp(v) - min) / (max - min));
+  const arc = (a, b) => { const p = (v) => [cx + r * Math.cos(ang(v)), cy - r * Math.sin(ang(v))]; const [x1, y1] = p(a), [x2, y2] = p(b); return `M${x1},${y1} A${r},${r} 0 0 1 ${x2},${y2}`; };
+  const v = value ?? null, zone = v === null ? null : zones.find((z) => clamp(v) >= z[0] && clamp(v) <= z[1]);
+  const nx = v === null ? cx : cx + (r - 14) * Math.cos(ang(v)), ny = v === null ? cy : cy - (r - 14) * Math.sin(ang(v));
+  return (
+    <div className="hx-gauge">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label}: ${v === null ? 'no reading' : fmtUnit(unit, v)}${zone ? `, ${zone[3]}` : ''}`}>
+        <path d={arc(min, max)} className="hx-gauge-track" />
+        {zones.map(([a, b, c], i) => <path key={i} d={arc(Math.max(min, a), Math.min(max, b))} stroke={c} className="hx-gauge-zone" />)}
+        {v !== null && clamp(v) > min && <path d={arc(min, v)} stroke={zone?.[2] || 'var(--link)'} className="hx-gauge-fill" />}
+        {v !== null && <><line x1={cx} y1={cy} x2={nx} y2={ny} className="hx-gauge-needle" /><circle cx={cx} cy={cy} r={5} className="hx-gauge-hub" /></>}
+        <text x={cx} y={cy - 26} textAnchor="middle" className="hx-gauge-val">{v === null ? '—' : fmtUnit(unit, v)}</text>
+        <text x={cx - r} y={cy + 14} textAnchor="middle" className="hx-axis">{fmtUnit(unit, min)}</text><text x={cx + r} y={cy + 14} textAnchor="middle" className="hx-axis">{fmtUnit(unit, max)}</text>
+      </svg>
+      <strong>{label}</strong>{zone ? <span className={`hx-gauge-word z-${zone[4] || 'ok'}`}>{zone[3]}</span> : null}{sub && <span className="muted">{sub}</span>}
+    </div>
+  );
+}
+
+/* ---------- Response-time heatmap: time across, time per call up, calls as colour ---------- */
+export function LatencyHeatmap({ data, height = 200 }) {
+  const [ref, W] = useWidth();
+  const [hover, setHover] = useState(null);
+  const pad = { l: 64, r: 12, t: 6, b: 22 }, nb = data.edges.length + 1, ih = height - pad.t - pad.b, iw = W - pad.l - pad.r;
+  const t0 = new Date(data.from).getTime(), t1 = new Date(data.to).getTime(), span = t1 - t0, cw = Math.max(2, (data.step * 1000 / span) * iw), ch = ih / nb;
+  const bandName = (i) => (i === 0 ? `under ${fmtUnit('ms', data.edges[0])}` : i === nb - 1 ? `over ${fmtUnit('ms', data.edges[nb - 2])}` : `${fmtUnit('ms', data.edges[i - 1])}–${fmtUnit('ms', data.edges[i])}`);
+  const lmax = Math.log10(1 + data.max);
+  return (
+    <div ref={ref} className="hx-chart" style={{ height }}>
+      <svg width={W} height={height} role="img" aria-label="How long each call took over time, as a heatmap" onMouseLeave={() => setHover(null)}>
+        {Array.from({ length: nb }).map((_, i) => i % 2 === 0 && <text key={i} x={pad.l - 8} y={pad.t + ih - (i + 0.5) * ch + 4} textAnchor="end" className="hx-axis">{i === 0 ? `<${fmtUnit('ms', data.edges[0])}` : fmtUnit('ms', data.edges[i - 1])}</text>)}
+        {data.cols.map((c) => { const cx = pad.l + ((new Date(c.t).getTime() - t0) / span) * iw; return c.counts.map((n, i) => n > 0 && (
+          <rect key={`${c.t}-${i}`} x={cx} y={pad.t + ih - (i + 1) * ch + 1} width={Math.max(1, cw - 1)} height={ch - 2} rx={2} className="hx-heat" style={{ opacity: 0.12 + 0.88 * (Math.log10(1 + n) / lmax) }}
+            onMouseEnter={() => setHover({ x: cx, y: pad.t + ih - (i + 1) * ch, n, i, t: c.t, total: c.calls })} />)); })}
+        {[0, 0.5, 1].map((f, k) => <text key={k} x={pad.l + f * iw} y={height - 5} textAnchor={k === 0 ? 'start' : k === 2 ? 'end' : 'middle'} className="hx-axis">{new Date(t0 + f * span).toLocaleString('en-US', span > 2 * 86400e3 ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' })}</text>)}
+        {!data.cols.length && <text x={pad.l + iw / 2} y={height / 2} textAnchor="middle" className="hx-axis">No query history in this period yet</text>}
+      </svg>
+      {hover && <div className="hx-tip" style={{ left: Math.min(hover.x + 14, W - 200), top: Math.max(0, hover.y - 10) }}><strong>{hover.n.toLocaleString('en-US')} calls</strong><span>took {bandName(hover.i)} each</span>
+        <span>{Math.round((100 * hover.n) / hover.total)}% of calls · {new Date(hover.t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></div>}
+    </div>
+  );
+}
+
+/* ---------- Capacity: daily size, the trend carried forward, and the limit ---------- */
+export function CapacityChart({ data, height = 170 }) {
+  const [ref, W] = useWidth();
+  const pad = { l: 58, r: 12, t: 12, b: 22 }, ih = height - pad.t - pad.b, iw = W - pad.l - pad.r;
+  const hist = data.history.map(([t, v]) => [new Date(t).getTime(), v]), proj = data.projection.map(([t, v]) => [new Date(t).getTime(), v]);
+  if (!hist.length) return <p className="empty">Size history fills in from the second day.</p>;
+  const t0 = hist[0][0], t1 = proj.length ? proj[1][0] : hist[hist.length - 1][0];
+  const vals = [...hist, ...proj].map((p) => p[1]).concat(data.limit ? [data.limit] : []);
+  const top = Math.max(...vals) * 1.08;
+  const x = (t) => pad.l + ((t - t0) / Math.max(1, t1 - t0)) * iw, y = (v) => pad.t + ih - (v / top) * ih;
+  const fullX = data.fullOn ? x(new Date(data.fullOn).getTime()) : null;
+  return (
+    <div ref={ref} className="hx-chart" style={{ height }}>
+      <svg width={W} height={height} role="img" aria-label={`Database size ${fmtUnit('bytes', data.now)}${data.daysToFull !== null ? `, full in about ${Math.round(data.daysToFull)} days` : ''}`}>
+        {[0, top / 2, top].map((v) => <g key={v}><line x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} className="hx-grid" /><text x={pad.l - 8} y={y(v) + 4} textAnchor="end" className="hx-axis">{fmtUnit('bytes', v)}</text></g>)}
+        {data.limit && <g><line x1={pad.l} x2={W - pad.r} y1={y(data.limit)} y2={y(data.limit)} className="hx-threshold" /><text x={pad.l + 4} y={y(data.limit) - 5} className="hx-axis hx-thr-label">Limit {fmtUnit('bytes', data.limit)}</text></g>}
+        <polyline points={hist.map(([t, v]) => `${x(t)},${y(v)}`).join(' ')} className="hx-line" />
+        {proj.length === 2 && <line x1={x(proj[0][0])} y1={y(proj[0][1])} x2={x(proj[1][0])} y2={y(Math.min(top, proj[1][1]))} className="hx-line hx-proj" />}
+        {fullX && fullX <= W - pad.r && <g><circle cx={fullX} cy={y(data.limit)} r={5} className="hx-anom" /><text x={fullX - 6} y={y(data.limit) + 18} textAnchor="end" className="hx-axis hx-thr-label">Full {new Date(data.fullOn).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</text></g>}
+        {[t0, t1].map((t, k) => <text key={k} x={x(t)} y={height - 5} textAnchor={k ? 'end' : 'start'} className="hx-axis">{new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</text>)}
+      </svg>
+    </div>
+  );
+}
+
+/* ---------- Incident calendar: a square per day, darker with more incidents, ringed red on a day with a critical one ---------- */
+export function IncidentCalendar({ data, onPick, picked }) {
+  const by = Object.fromEntries(data.items.map((d) => [d.d, d]));
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const start = new Date(today); start.setDate(start.getDate() - data.days + 1); start.setDate(start.getDate() - start.getDay());
+  const weeks = [];
+  for (let d = new Date(start); d <= today; d.setDate(d.getDate() + 7)) weeks.push(new Date(d));
+  const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const max = Math.max(1, ...data.items.map((d) => d.critical + d.warning + d.info));
+  const S = 14, G = 3;
+  return (
+    <div className="hx-cal-wrap">
+      <svg width={36 + weeks.length * (S + G)} height={22 + 7 * (S + G)} role="img" aria-label={`Incidents per day over the last ${data.days} days`}>
+        {['Mon', 'Wed', 'Fri'].map((l, i) => <text key={l} x={0} y={22 + (1 + i * 2) * (S + G) + 11} className="hx-axis">{l}</text>)}
+        {weeks.map((w, wi) => { const m = w.getDate() <= 7; return <g key={wi}>
+          {m && <text x={36 + wi * (S + G)} y={12} className="hx-axis">{w.toLocaleDateString('en-US', { month: 'short' })}</text>}
+          {Array.from({ length: 7 }).map((_, di) => {
+            const d = new Date(w); d.setDate(d.getDate() + di);
+            if (d > today) return null;
+            const k = key(d), v = by[k], n = v ? v.critical + v.warning + v.info : 0;
+            return <rect key={di} x={36 + wi * (S + G)} y={22 + di * (S + G)} width={S} height={S} rx={3}
+              className={`hx-cal ${n ? '' : 'none'} ${v?.critical ? 'crit' : ''} ${picked === k ? 'picked' : ''}`} style={n ? { opacity: 0.25 + 0.75 * (n / max) } : null}
+              onClick={() => onPick?.(picked === k ? null : k)}><title>{`${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}: ${n ? `${n} ${n === 1 ? 'incident' : 'incidents'}${v.critical ? `, ${v.critical} critical` : ''}` : 'no incidents'}`}</title></rect>;
+          })}</g>; })}
+      </svg>
+      <div className="hx-cal-key"><span>Fewer</span>{[0.25, 0.5, 0.75, 1].map((o) => <i key={o} style={{ opacity: o }} />)}<span>More</span><i className="crit-key" /><span>a critical one that day</span></div>
+    </div>
+  );
 }
