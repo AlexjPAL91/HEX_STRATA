@@ -1,24 +1,24 @@
-# Strata
+# HEX by Strata
 
-A map of every database in the estate, on its own: what runs where, how big it is, its health, the pipelines between databases, backups and recovery, data quality and access, and a table-by-table map of each database. Strata has its own sign-in, people, roles and admin.
+A map of every database in the estate, on its own: what runs where, how big it is, its health, the pipelines between databases, backups and recovery, data quality and access, and a table-by-table map of each database. HEX has its own sign-in, people, roles and admin.
 
-Built from Axis's Strata module (Node 22, Fastify 5, PostgreSQL 16, React 18 with Vite) and deployed the same way: GitHub → Render (Docker) → Neon.
+Built from Axis's HEX module (Node 22, Fastify 5, PostgreSQL 16, React 18 with Vite) and deployed the same way: GitHub → Render (Docker) → Neon.
 
 ## What's in it
 - **Bedrock**: the home page. An estate map of every database in **Databases**, grouped by where it runs, coloured by status and sized by size, with pipelines between them, a details panel (backups, pipelines in and out, tables) and a comparison table. It grows as databases are added. Below it: figure tiles, what needs attention, where things stand, open work by place and the latest records.
-- **Table map** for each database: schemas as areas, keys, foreign keys and lookups. Strata's own database is read live; other databases use a catalog a DBA loads by running the catalog query for PostgreSQL, SQL Server, Oracle, Snowflake, SAP HANA or MongoDB and uploading the result. Sample catalogs come with the sample estate.
+- **Table map** for each database: schemas as areas, keys, foreign keys and lookups. HEX's own database is read live; other databases use a catalog a DBA loads by running the catalog query for PostgreSQL, SQL Server, Oracle, Snowflake, SAP HANA or MongoDB and uploading the result. Sample catalogs come with the sample estate.
 - **Lists**: databases, pipelines, backups and recovery, data quality, access and masking, and data activity, each with record pages, comments, files, history, workflows, automations, reports and import.
-- **Strata's own database**: health and growth, data checks, and every background job and structure change.
+- **HEX's own database**: health and growth, data checks, and every background job and structure change.
 - **Admin**: users and invites, Microsoft sign-in, groups, roles (viewer, analyst, DBA), activity, reports and schedules, workflows, automations, import, and **Appearance**: brand, colours, and the style of the estate map, table maps and dashboard ([docs/APPEARANCE.md](docs/APPEARANCE.md)).
 
 ## Run it
 - Online: [docs/DEPLOY-RENDER.md](docs/DEPLOY-RENDER.md). Own server or Docker Compose: [DEPLOY.md](DEPLOY.md).
-- Locally: PostgreSQL 16, then `npm install`, `DATABASE_URL=… npm run seed`, `npm run dev`. Sign in as `alex.jackson@strata.example` with `Strata-demo-2026!`.
+- Locally: PostgreSQL 16, then `npm install`, `DATABASE_URL=… npm run seed`, `npm run dev`. Sign in as `alex.jackson@strata.example` with `HEX-demo-2026!`.
 - Tests: `TEST_DATABASE_URL=postgres://…/strata_test npm test`.
 - Offline demo: `node web/demo/capture.mjs http://localhost:8080` with the sample data loaded, then `npm run build:demo --workspace web` → `web/strata-demo.html`.
 
 ## Code
-- `server/src/modules/generated/paldb/spec.json`: the Strata lists and sample estate (the module's internal id is `paldb`).
+- `server/src/modules/generated/hex/spec.json`: the HEX lists and sample estate (the module's internal id is `hex`).
 - `server/src/modules/strata/`: estate map (`estate.js`), sample catalogs, live catalog of its own database (`catalog.js`), health, checks and jobs (`index.js`), and appearance settings (`look.js`).
-- `web/src/pages/strata/`: `Bedrock.jsx` (home), `Estate.jsx` (estate map styles), `Strata.jsx` (table map styles, health, checks, jobs), `Look.jsx` (Admin › Appearance). `web/src/look.js` applies the look.
+- `web/src/pages/strata/`: `Bedrock.jsx` (home), `Estate.jsx` (estate map styles), `HEX.jsx` (table map styles, health, checks, jobs), `Look.jsx` (Admin › Appearance). `web/src/look.js` applies the look.
 - Architecture and API: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API.md](docs/API.md).

@@ -16,7 +16,7 @@ export const config = {
   // 'disk' (a folder or volume) or 'database' (file contents in PostgreSQL, for hosts whose disk is wiped on each deploy)
   storageDriver: env.STORAGE_DRIVER || (env.RENDER ? 'database' : 'disk'),
   adminEmail: env.ADMIN_EMAIL || '',
-  adminName: env.ADMIN_NAME || 'Strata admin',
+  adminName: env.ADMIN_NAME || 'HEX admin',
   adminPassword: env.ADMIN_PASSWORD || '',
   loadDemoData: bool(env.LOAD_DEMO_DATA, false),
   maxUploadMb: Number(env.MAX_UPLOAD_MB || 250),
@@ -26,7 +26,7 @@ export const config = {
     port: Number(env.SMTP_PORT || 587),
     user: env.SMTP_USER || '',
     pass: env.SMTP_PASS || '',
-    from: env.SMTP_FROM || 'Strata <strata@localhost>',
+    from: env.SMTP_FROM || 'HEX <strata@localhost>',
     secure: bool(env.SMTP_SECURE, false),
   },
   ocrUrl: env.OCR_URL || '',
@@ -41,7 +41,7 @@ export const config = {
     groupMap: (() => { try { return JSON.parse(env.MS_GROUP_MAP || '{}'); } catch { return {}; } })(), // { "<group id>": "treasury:approver", "<group id>": "admin" }
     passwordSignIn: bool(env.PASSWORD_SIGN_IN, true),
   },
-  // Spark, the company's AI assistant. Strata forwards questions to SPARK_URL with the person's context.
+  // Spark, the company's AI assistant. HEX forwards questions to SPARK_URL with the person's context.
   spark: {
     url: env.SPARK_URL || '',
     apiKey: env.SPARK_API_KEY || '',

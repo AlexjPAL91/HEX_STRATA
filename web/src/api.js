@@ -1,4 +1,4 @@
-// Calls the Strata server. Every change sends x-axis-csrf, which the server requires.
+// Calls the HEX server. Every change sends x-hex-csrf, which the server requires.
 import { demoRequest, DEMO_NOTE } from './demo/api.js';
 export const DEMO = import.meta.env.VITE_DEMO === 'true';
 
@@ -9,7 +9,7 @@ async function request(method, url, body, opts = {}) {
     if (opts.raw || body instanceof FormData) throw new ApiError(400, DEMO_NOTE);
     try { return await demoRequest(method, url, body); } catch (e) { throw new ApiError(e.status || 400, e.message); }
   }
-  const headers = { 'x-axis-csrf': '1' };
+  const headers = { 'x-hex-csrf': '1' };
   let payload;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }

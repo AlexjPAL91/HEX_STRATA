@@ -41,7 +41,7 @@ export async function buildApp({ logger = { level: config.logLevel } } = {}) {
     return reply.status(500).send({ error: 'Something went wrong on our side. It’s been logged.' });
   });
 
-  const health = async () => { await pool.query('SELECT 1'); return { ok: true, version: '1.0.0', app: 'strata' }; };
+  const health = async () => { await pool.query('SELECT 1'); return { ok: true, version: '1.0.0', app: 'hex' }; };
   app.get('/api/health', health);
   app.get('/health', health); // same path PAL Timeline uses, for keep-awake monitors
   await app.register(authRoutes);

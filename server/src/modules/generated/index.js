@@ -1,3 +1,3 @@
-// Strata is the one generated area in this app
-import paldb from './paldb/index.js';
-export default [paldb];
+// HEX is the one generated area in this app
+import hex from './hex/index.js';
+export default [hex];

@@ -88,7 +88,7 @@ async function run(rule, vars, ref) {
 const varsForRow = (ds, row, extra = {}) => ({ ...row, row, ds, dataset: ds.name, link: `/${ds.area}/${pageOf(ds)}/${row.id}`, ...extra });
 const pageOf = (ds) => { const m = moduleById(ds.area); return Object.entries(m.pages || {}).find(([, p]) => p.dataset === ds.id)?.[0] || ''; };
 
-/** Handle an event from anywhere in Strata. */
+/** Handle an event from anywhere in HEX. */
 export async function handle(ev) {
   const rules = await many("SELECT * FROM automations WHERE enabled AND trigger->>'type' = $1", [ev.type]);
   for (const r of rules) {
@@ -139,8 +139,8 @@ export async function tickAutomations() {
 export const TEMPLATES = [
   { name: 'Pipeline failed: tell the DBAs', trigger: { type: 'status_changed', dataset: 'str_dbpipes', to: 'Failed' }, conditions: [],
     actions: [{ type: 'notify', to: { kind: 'group', target: 'DBAs' }, message: '{{pipeline}} failed.' }] },
-  { name: 'Backups failing: tell everyone in Strata', trigger: { type: 'status_changed', dataset: 'str_dbbackups', to: 'Failing' }, conditions: [],
-    actions: [{ type: 'notify', to: { kind: 'module', target: 'paldb' }, message: 'Backups for {{database}} are failing.' }] },
+  { name: 'Backups failing: tell everyone in HEX', trigger: { type: 'status_changed', dataset: 'str_dbbackups', to: 'Failing' }, conditions: [],
+    actions: [{ type: 'notify', to: { kind: 'module', target: 'hex' }, message: 'Backups for {{database}} are failing.' }] },
   { name: 'Database needs action: alert the DBAs', trigger: { type: 'status_changed', dataset: 'str_dbestate', to: 'Unsupported' }, conditions: [],
     actions: [{ type: 'notify', to: { kind: 'group', target: 'DBAs' }, message: '{{database}} is now marked unsupported.' }] },
 ];

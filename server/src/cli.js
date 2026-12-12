@@ -13,7 +13,7 @@ try {
     await migrate();
     if (await one("SELECT 1 FROM users WHERE email = 'alex.jackson@strata.example'")) console.log('demo data is already loaded');
     else {
-      const password = process.env.SEED_PASSWORD || 'Strata-demo-2026!';
+      const password = process.env.SEED_PASSWORD || 'HEX-demo-2026!';
       
       await tx(async (c) => { const ctx = { passwordHash: await hashPassword(password), users: {} }; for (const m of MODULES) if (m.seed) await m.seed(c, ctx); });
       console.log(`demo data loaded. Sign in as alex.jackson@strata.example with password ${password}`);

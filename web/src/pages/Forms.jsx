@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { Hero, Card, Field, Notice, useLoad, Loading } from '../components/ui.jsx';
 
-/** Every form you can fill in, across Strata. */
+/** Every form you can fill in, across HEX. */
 export function Forms({ page }) {
   const [list] = useLoad(() => api.get('/api/forms'));
   if (!list) return <Loading />;

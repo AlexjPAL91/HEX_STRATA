@@ -1,4 +1,4 @@
--- Settings for the whole app, kept as one JSON value per key (Strata's look: brand, estate map, table map, dashboard).
+-- Settings for the whole app, kept as one JSON value per key (HEX's look: brand, estate map, table map, dashboard).
 CREATE TABLE app_settings (
   key         text PRIMARY KEY,
   value       jsonb NOT NULL DEFAULT '{}',

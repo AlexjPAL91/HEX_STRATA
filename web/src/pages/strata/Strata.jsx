@@ -103,7 +103,7 @@ export function StrataMap({ page, cfg: given, preview = false, previewDb = '' })
   const [m, reload, err] = useLoad(() => api.get(`/api/strata/map${db ? `?db=${encodeURIComponent(db)}` : ''}`), [db]);
   const [est] = useLoad(() => api.get('/api/strata/estate').catch(() => null));
   const [loading, setLoading] = useState(false);
-  const canLoad = me.user.is_admin || me.access.paldb === 'dba';
+  const canLoad = me.user.is_admin || me.access.hex === 'dba';
   const [area, setArea] = useState('all'), [showAll, setShowAll] = useState(false), [q, setQ] = useState('');
   const [sel, setSel] = useState(params.get('t') || null), [view, setView] = useState({ z: 0.3, x: 10, y: 10 }), [peek, setPeek] = useState(null), [copied, setCopied] = useState(false);
   const box = useRef(null), drag = useRef(null);
@@ -133,16 +133,16 @@ export function StrataMap({ page, cfg: given, preview = false, previewDb = '' })
     const onWheel = (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const r = el.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); };
     el.addEventListener('wheel', onWheel, { passive: false }); return () => el.removeEventListener('wheel', onWheel);
   });
-  if (err) return <>{db && <p><Link to="/paldb/db">← Estate map</Link></p>}{ERR(err)}</>;
+  if (err) return <>{db && <p><Link to="/hex/db">← Estate map</Link></p>}{ERR(err)}</>;
   if (!m) return <Loading />;
   const live = m.source === 'live';
   const lookups = m.links.filter((l) => l.kind === 'lookup').length;
   const pick = (name) => setParams(() => { const x = new URLSearchParams(); if (name) x.set('db', name); return x; });
   const dbBar = (
     <div className="strata-dbbar">
-      <Link className="btn small" to="/paldb/db">← Estate map</Link>
+      <Link className="btn small" to="/hex/db">← Estate map</Link>
       <select className="input" aria-label="Database" value={db || est?.databases.find((d) => /^strata\b/i.test(d.name))?.name || ''} onChange={(ev) => pick(/^strata\b/i.test(ev.target.value) ? '' : ev.target.value)} style={{ height: 34, maxWidth: 340 }}>
-        {!est && <option value="">Strata’s own database</option>}
+        {!est && <option value="">HEX’s own database</option>}
         {est?.databases.map((d) => <option key={d.id} value={d.name}>{d.name} · {d.platform}</option>)}
       </select>
       <span className={`pill ${live ? 'good' : m.source === 'loaded' ? 'info' : m.source === 'sample' ? 'warn' : 'neutral'}`}>{live ? 'Read live' : m.source === 'loaded' ? `Loaded ${m.at ? when(m.at) : ''}${m.loadedBy ? ' by ' + m.loadedBy : ''}` : m.source === 'sample' ? 'Sample catalog' : 'No catalog yet'}</span>
@@ -153,9 +153,9 @@ export function StrataMap({ page, cfg: given, preview = false, previewDb = '' })
   const loader = loading || (!live && !m.tables.length && canLoad) ? <LoadCatalog db={db} platform={m.estate?.platform} done={() => { setLoading(false); reload(); }} cancel={m.tables.length ? () => setLoading(false) : null} hasLoaded={m.source === 'loaded'} /> : null;
   if (!m.tables.length) return (
     <>
-      <Hero eyebrow={`Strata · ${db}`} title={['Table map:', db]} sub="Every table in this database, grouped by schema, with its keys and links." />
+      <Hero eyebrow={`HEX · ${db}`} title={['Table map:', db]} sub="Every table in this database, grouped by schema, with its keys and links." />
       {dbBar}
-      {loader || <Notice>There’s no table catalog for {db} yet. Ask a Strata DBA to load one.</Notice>}
+      {loader || <Notice>There’s no table catalog for {db} yet. Ask a HEX DBA to load one.</Notice>}
     </>);
   const S = sel ? byName[sel] : null;
   const out = S ? m.links.filter((l) => l.from === S.name) : [], inn = S ? m.links.filter((l) => l.to === S.name) : [];
@@ -163,7 +163,7 @@ export function StrataMap({ page, cfg: given, preview = false, previewDb = '' })
   return (
     <>
       {!preview && <>
-      <Hero eyebrow={live ? 'Strata · Its own database' : `Strata · ${db}`} title={live ? page.title : ['Table map:', db]} sub={live ? page.sub : `Every table in ${db}, grouped by schema, with its keys and the tables it links to. Drag to move around; select a table for its columns and links.`}>{live && <Link className="btn" to="/paldb/dbHealth">Database health</Link>}</Hero>
+      <Hero eyebrow={live ? 'HEX · Its own database' : `HEX · ${db}`} title={live ? page.title : ['Table map:', db]} sub={live ? page.sub : `Every table in ${db}, grouped by schema, with its keys and the tables it links to. Drag to move around; select a table for its columns and links.`}>{live && <Link className="btn" to="/hex/dbHealth">Database health</Link>}</Hero>
       {dbBar}
       {loader}</>}
       <Card title="Table map" sub={`${tables.length} tables · ${shownLinks} links shown · ${m.areas.length} ${live ? 'areas' : m.areas.length === 1 ? 'schema' : 'schemas'}${m.at ? ` · ${live ? 'read' : 'catalog of'} ${dateTime(m.at)}` : ''}`}
@@ -264,7 +264,7 @@ export function StrataHealth({ page }) {
   const flagged = h.tables.filter((t) => t.status === 'vacuum' || t.status === 'no_key').length;
   return (
     <>
-      <Hero eyebrow="Strata · Its own database" title={page.title} sub={page.sub}><button className="btn" onClick={reload}>Refresh</button><Link className="btn" to="/paldb/dbSchema">Table map</Link></Hero>
+      <Hero eyebrow="HEX · Its own database" title={page.title} sub={page.sub}><button className="btn" onClick={reload}>Refresh</button><Link className="btn" to="/hex/dbSchema">Table map</Link></Hero>
       <Stats items={[{ k: 'TABLES', v: n(h.totals.tables), s: `${n(h.totals.links)} foreign keys` }, { k: 'ROWS', v: n(h.totals.rows), s: `${n(h.totals.writes)} writes since the server started` },
         { k: 'DATABASE SIZE', v: bytes(s.size), s: h.growth.perWeek !== null ? `${h.growth.perWeek >= 0 ? '+' : ''}${bytes(Math.abs(h.growth.perWeek))} a week` : 'Growth shows after a second daily snapshot' },
         { k: 'CONNECTIONS', v: `${s.conns} of ${s.maxConns}`, s: s.slow ? `${s.slow} queries running over 5 s` : 'No slow queries running' }]} />
@@ -277,7 +277,7 @@ export function StrataHealth({ page }) {
         <Card title="Storage" sub={hist.length > 1 ? `${hist.length} daily snapshots` : 'Snapshots start today'}>
           {hist.length > 1 ? <svg viewBox="0 0 100 40" preserveAspectRatio="none" width="100%" height="120" role="img" aria-label="Database size by day">
             <polyline fill="none" stroke="var(--accent)" strokeWidth="2" vectorEffect="non-scaling-stroke" points={hist.map((x, i) => `${(i / (hist.length - 1)) * 100},${38 - ((x.size - mn) / Math.max(1, mx - mn)) * 34}`).join(' ')} /></svg>
-            : <p className="muted" style={{ margin: 0 }}>Strata records the size of every table once a day. The growth line and “added in 7 days” fill in from the second day.</p>}
+            : <p className="muted" style={{ margin: 0 }}>HEX records the size of every table once a day. The growth line and “added in 7 days” fill in from the second day.</p>}
           <div className="muted">Now {bytes(s.size)}{h.growth.perWeek !== null ? ` · ${bytes(Math.abs(h.growth.perWeek))} a week` : ''}</div>
         </Card>
       </div>
@@ -285,7 +285,7 @@ export function StrataHealth({ page }) {
         <input className="input" placeholder="Find a table" aria-label="Find a table" value={q} onChange={(e) => setQ(e.target.value)} style={{ height: 36, width: 180 }} /></span>}>
         <div className="table-wrap"><table className="data"><thead><tr>{th('name', 'Table')}<th>Area</th><th>Holds</th>{th('rows', 'Rows', 1)}{th('added', 'Added, 7 days', 1)}{th('size', 'Size', 1)}{th('lastWrite', 'Last write')}{th('deadPct', 'Dead rows', 1)}<th>Status</th></tr></thead>
           <tbody>{shown.map((t) => <tr key={t.name}>
-            <td><Link className="link mono" to={`/paldb/dbSchema?t=${t.name}`}>{t.name}</Link></td><td>{aName[t.area] || t.area}</td>
+            <td><Link className="link mono" to={`/hex/dbSchema?t=${t.name}`}>{t.name}</Link></td><td>{aName[t.area] || t.area}</td>
             <td style={{ maxWidth: 320 }}>{t.link ? <Link className="link" to={t.link}>{t.holds || 'Open'}</Link> : <span className="muted">{t.holds}</span>}</td>
             <td className="num" style={{ whiteSpace: 'nowrap' }}>{n(t.rows)}</td><td className="num" title={t.addedSince ? `Since ${when(t.addedSince)}` : 'Shown after the first daily snapshot'}>{t.added === null ? '—' : n(t.added)}</td>
             <td className="num" style={{ whiteSpace: 'nowrap' }}>{bytes(t.size)}</td><td>{t.lastWrite ? when(t.lastWrite) : '—'}</td><td className="num" style={{ whiteSpace: 'nowrap' }}>{t.deadPct}%</td>
@@ -306,7 +306,7 @@ export function StrataChecks({ page }) {
   const found = c.filter((x) => x.count), order = { high: 0, medium: 1, low: 2 };
   return (
     <>
-      <Hero eyebrow="Strata · Its own database" title={page.title} sub={page.sub}><button className="btn" onClick={reload}>Run the checks again</button></Hero>
+      <Hero eyebrow="HEX · Its own database" title={page.title} sub={page.sub}><button className="btn" onClick={reload}>Run the checks again</button></Hero>
       <Stats items={[{ k: 'CHECKS', v: c.length, s: `${c.length - found.length} clean` }, { k: 'WITH FINDINGS', v: found.length, s: 'Need a look' }, { k: 'HIGH', v: found.filter((x) => x.severity === 'high').length, s: 'Fix first' }, { k: 'ITEMS', v: n(found.reduce((s, x) => s + x.count, 0)), s: 'Rows behind the findings' }]} />
       {[...c].sort((a, b) => (b.count ? 1 : 0) - (a.count ? 1 : 0) || order[a.severity] - order[b.severity]).map((x) => (
         <Card key={x.id} title={x.title} sub={x.area} end={<span className="tabs">{x.count ? <span className={`pill ${SEV[x.severity][0]}`}>{SEV[x.severity][1]} · {n(x.count)}</span> : <span className="pill good">Clean</span>}</span>}>
@@ -330,7 +330,7 @@ export function StrataJobs({ page }) {
   const KIND = { structure: 'Structure', rules: 'Rules', access: 'Access', data: 'Data load' };
   return (
     <>
-      <Hero eyebrow="Strata · Its own database" title={page.title} sub={page.sub}><button className="btn" onClick={reload}>Refresh</button></Hero>
+      <Hero eyebrow="HEX · Its own database" title={page.title} sub={page.sub}><button className="btn" onClick={reload}>Refresh</button></Hero>
       {d.jobs.some((j) => j.ok === false) && <Notice kind="error">{d.jobs.filter((j) => j.ok === false).map((j) => `${j.name} failed: ${j.result}`).join(' · ')}</Notice>}
       <Card title="Background jobs" sub="Recorded every time they run">
         <div className="table-wrap"><table className="data"><thead><tr><th>Job</th><th>Schedule</th><th>Last run</th><th className="num">Took</th><th>Result</th><th className="num">Runs</th><th>Next</th></tr></thead>

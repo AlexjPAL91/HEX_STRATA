@@ -1,4 +1,4 @@
-# docker compose up -d   → Strata on http://localhost:8080 (put HTTPS in front for anything beyond a trial; see DEPLOY.md)
+# docker compose up -d   → HEX on http://localhost:8080 (put HTTPS in front for anything beyond a trial; see DEPLOY.md)
 services:
   db:
     image: postgres:16.6-bookworm

@@ -1,4 +1,4 @@
-// Admin › Microsoft sign-in: whether it's on, what to register in Entra, and which Strata groups follow Entra groups
+// Admin › Microsoft sign-in: whether it's on, what to register in Entra, and which HEX groups follow Entra groups
 // (Document Vault category access granted to those groups then follows Entra).
 import { useState } from 'react';
 import { api } from '../../api.js';
@@ -9,7 +9,7 @@ function GroupLink({ g, onSaved }) {
   const save = async (value) => { setErr(''); try { await api.put(`/api/admin/groups/${g.id}/entra`, { entra_group_id: value || null }); onSaved(); } catch (x) { setErr(x.details?.[0]?.message || x.message); } };
   return (
     <div className="row">
-      <span className="main"><span className="title">{g.name}</span><span className="sub">{g.members} {g.members === 1 ? 'person' : 'people'}{g.entra_group_id ? ' · follows Entra' : ' · managed in Strata'}</span>{err && <span className="sub" style={{ color: 'var(--danger)' }}>{err}</span>}</span>
+      <span className="main"><span className="title">{g.name}</span><span className="sub">{g.members} {g.members === 1 ? 'person' : 'people'}{g.entra_group_id ? ' · follows Entra' : ' · managed in HEX'}</span>{err && <span className="sub" style={{ color: 'var(--danger)' }}>{err}</span>}</span>
       <input className="input mono" style={{ height: 34, width: 330, maxWidth: '100%' }} placeholder="Entra group Object ID" aria-label={`Entra group for ${g.name}`} value={v} onChange={(e) => setV(e.target.value.trim())} />
       <button className="btn small primary" disabled={v === (g.entra_group_id || '')} onClick={() => save(v)}>Link</button>
       {g.entra_group_id && <button className="btn small" onClick={() => { setV(''); save(''); }}>Unlink</button>}
@@ -37,7 +37,7 @@ export function Microsoft({ page }) {
         </div>
       </Card>
       <Card title="Groups that follow Entra" sub="Document Vault access granted to these groups follows Entra">
-        <p className="muted" style={{ marginTop: 0 }}>Paste a security group’s Object ID from Entra › Groups. Each time someone signs in with Microsoft, Strata adds them to or removes them from the linked groups to match. Groups left unlinked are managed in Admin › User groups. This needs a groups claim on the app registration (Token configuration › Add groups claim › Security groups, in the ID token).</p>
+        <p className="muted" style={{ marginTop: 0 }}>Paste a security group’s Object ID from Entra › Groups. Each time someone signs in with Microsoft, HEX adds them to or removes them from the linked groups to match. Groups left unlinked are managed in Admin › User groups. This needs a groups claim on the app registration (Token configuration › Add groups claim › Security groups, in the ID token).</p>
         <div className="rows">{s.groups.map((g) => <GroupLink key={g.id} g={g} onSaved={reload} />)}{!s.groups.length && <p className="empty">No groups yet. Create them in Admin › User groups, then link them here.</p>}</div>
       </Card>
     </>

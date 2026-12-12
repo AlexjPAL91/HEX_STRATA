@@ -1,6 +1,6 @@
-// Strata's estate map: every database in Strata › Databases, grouped by where it runs, with the pipelines between them,
+// HEX's estate map: every database in HEX › Databases, grouped by where it runs, with the pipelines between them,
 // its backups and its table catalog. The map grows as rows are added to the Databases page.
-// Catalogs: Strata's own database is read live; others come from a catalog a DBA loaded, or from the sample data.
+// Catalogs: HEX's own database is read live; others come from a catalog a DBA loaded, or from the sample data.
 import Papa from 'papaparse';
 import { many, one, q } from '../../db.js';
 import { badRequest } from '../../lib/errors.js';
@@ -29,8 +29,8 @@ export function zoneOf(where) {
   return w.split(/[,+(]/)[0].trim();
 }
 
-/** The live database is this app's own: the estate row whose name starts with "Strata". */
-export const isAxis = (name) => /^strata\b/i.test(String(name || '').trim());
+/** The live database is this app's own: the estate row whose name starts with "HEX". */
+export const isAxis = (name) => /^(hex|strata)\b/i.test(String(name || '').trim());
 
 /** "MES Monterrey → PAL_DW" → { from, to, both }; null if the name has no arrow. */
 function ends(name) {
@@ -81,7 +81,7 @@ export async function estate() {
   const pipelines = pipes.map((p) => {
     const e = ends(p.pipeline); if (!e) return null;
     const side = (x) => { const db = matchDb(x, names); if (!db && !externals.has(x)) externals.set(x, { name: x }); return db ? { db } : { ext: x }; };
-    return { id: p.id, name: p.pipeline, from: side(e.from), to: side(e.to), both: e.both, how: p.how, schedule: p.schedule, lastRun: p.last_run, lag: p.lag, status: p.status, tone: toneOf(p.status), link: `/paldb/dbPipes/${p.id}` };
+    return { id: p.id, name: p.pipeline, from: side(e.from), to: side(e.to), both: e.both, how: p.how, schedule: p.schedule, lastRun: p.last_run, lag: p.lag, status: p.status, tone: toneOf(p.status), link: `/hex/dbPipes/${p.id}` };
   }).filter(Boolean);
   let live = null;
   const databases = [];
@@ -94,7 +94,7 @@ export async function estate() {
     const touching = pipelines.filter((p) => p.from.db === d.database || p.to.db === d.database);
     databases.push({
       id: d.id, name: d.database, platform: d.platform, runs: d.runs, size: d.size, sizeBytes: sizeBytes(d.size), where: d.where_, zone: zoneOf(d.where_),
-      status: d.status, tone: toneOf(d.status), link: `/paldb/dbEstate/${d.id}`, catalog: cat,
+      status: d.status, tone: toneOf(d.status), link: `/hex/dbEstate/${d.id}`, catalog: cat,
       backup: b ? { method: b.backup_method, last: b.last_backup, rpo: b.rpo_target_actual, rto: b.rto_target, test: b.last_restore_test, status: String(b.status || '').trim(), tone: toneOf(b.status) } : null,
       pipes: { in: touching.filter((p) => p.to.db === d.database || (p.both && p.from.db === d.database)).length, out: touching.filter((p) => p.from.db === d.database || (p.both && p.to.db === d.database)).length, bad: touching.filter((p) => p.tone === 'bad').length },
     });

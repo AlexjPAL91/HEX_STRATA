@@ -78,7 +78,7 @@ export async function exportRun(sections, format, title) {
   }
   if (format === 'xlsx') {
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'Strata';
+    wb.creator = 'HEX';
     for (const s of sections) {
       const ws = wb.addWorksheet(s.name.replace(/[\\/*?:[\]]/g, ' ').slice(0, 31) || 'Report');
       ws.addRow(s.columns.map((c) => c.label)).font = { bold: true };
@@ -97,7 +97,7 @@ export async function executeRun({ user, keys, name, area, kind, trigger, schedu
   const sections = await produce(user, keys);
   if (!sections.length) throw badRequest('None of these reports are available to you.');
   const people = dest.kind === 'axis' ? [] : await recipients(dest.kind, dest.target);
-  const destText = dest.kind === 'axis' ? 'Kept in Strata' : `Sent to ${people.length} ${people.length === 1 ? 'person' : 'people'} and kept in Strata`;
+  const destText = dest.kind === 'axis' ? 'Kept in HEX' : `Sent to ${people.length} ${people.length === 1 ? 'person' : 'people'} and kept in HEX`;
   const run = await one(`INSERT INTO report_runs (kind, keys, name, area, trigger, schedule_id, dest_text, format, output, status, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, created_at`,
     [kind, sections.map((s) => s.key), name, area, trigger, scheduleId, destText, format, JSON.stringify(sections), people.length ? 'delivered' : 'ready', user.id]);
   if (people.length) {
@@ -105,7 +105,7 @@ export async function executeRun({ user, keys, name, area, kind, trigger, schedu
     const link = `${config.publicUrl}/core/reportRuns?run=${run.id}`;
     for (const p of people) {
       await q("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, 'Reports', 'report', $2, $3, $4)", [p.id, `Report ready: ${name}`, `${sections.length} ${sections.length === 1 ? 'report' : 'reports'}`, `/core/reportRuns?run=${run.id}`]);
-      const r = await sendMail({ to: p.email, subject: `Strata report: ${name}`, text: `Hi ${p.name},\n\nYour report “${name}” is ready (${sections.map((s) => `${s.name}: ${s.rows.length} rows`).join('; ')}).\n\nOpen it in Strata: ${link}\n`,
+      const r = await sendMail({ to: p.email, subject: `HEX report: ${name}`, text: `Hi ${p.name},\n\nYour report “${name}” is ready (${sections.map((s) => `${s.name}: ${s.rows.length} rows`).join('; ')}).\n\nOpen it in HEX: ${link}\n`,
         attachments: file ? [{ filename: `${name.replace(/[^\w -]/g, '')}.${file.ext}`, content: file.buffer, contentType: file.mime }] : [] });
       await q('INSERT INTO report_deliveries (run_id, user_id, channel, status, sent_at) VALUES ($1, $2, $3, $4, now()) ON CONFLICT DO NOTHING', [run.id, p.id, 'email', r.status]);
     }

@@ -6,7 +6,7 @@ import { Icon } from '../../components/icons.jsx';
 import { useLook } from '../../look.js';
 import { bytes } from './Strata.jsx';
 
-/* ---------- The estate map: every database in Strata › Databases, in the style chosen in Admin › Appearance ---------- */
+/* ---------- The estate map: every database in HEX › Databases, in the style chosen in Admin › Appearance ---------- */
 
 // isometric projection (style "iso"): floor units (gx, gy) and height z → pixels; "network" looks straight down
 const U = 30, COS = 0.866, SIN = 0.5;
@@ -139,7 +139,7 @@ export function EstateMap({ cfg: given, preview = false, height }) {
     const z = Math.max(0.35, Math.min(view.z, (free - 20) / w, (H - 20) / h));
     setView({ z, x: free / 2 - ((Math.max(...xs) + Math.min(...xs)) / 2) * z, y: H / 2 - ((Math.max(...ys) + Math.min(...ys)) / 2) * z });
   };
-  const openMap = (name) => !preview && nav(`/paldb/dbSchema?db=${encodeURIComponent(name)}`);
+  const openMap = (name) => !preview && nav(`/hex/dbSchema?db=${encodeURIComponent(name)}`);
 
   if (err) return <Notice kind="error">{err.message}</Notice>;
   if (!e) return <Card title="Database estate"><Loading /></Card>;
@@ -285,7 +285,7 @@ export function EstateMap({ cfg: given, preview = false, height }) {
     <Card title="Database estate" sub={`${dbs.length} databases · ${L.zones.filter((z) => !z.ext).length} places · ${e.pipelines.length} pipelines`}
       end={<span className="tabs" style={{ flexWrap: 'wrap' }}>
         <span className="tabs" role="group" aria-label="View">{[['map', style === 'tiles' ? 'Tiles' : 'Map'], ['table', 'Comparison table']].map(([id, name]) => <button key={id} type="button" className="tab" aria-pressed={tab === id} onClick={() => setTab(id)}>{name}</button>)}</span>
-        {!preview && <Link className="btn small" to="/paldb/dbEstate"><Icon name="database" size={14} />Add a database</Link>}
+        {!preview && <Link className="btn small" to="/hex/dbEstate"><Icon name="database" size={14} />Add a database</Link>}
       </span>}>
       <div className="est-bar">
         <span className="est-chips" role="group" aria-label="Show">

@@ -1,4 +1,4 @@
-# Render Blueprint for Strata (free plan), set up the same way as Axis.
+# Render Blueprint for HEX (free plan), set up the same way as Axis.
 # Render → New → Blueprint → pick this repository. Fill in the values marked sync: false when asked.
 services:
   - type: web
@@ -14,7 +14,7 @@ services:
       # Neon connection string, e.g. postgres://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require
       - key: DATABASE_URL
         sync: false
-      # Your own sign-in. The account is created the first time Strata starts. 12+ characters, letters with numbers or symbols.
+      # Your own sign-in. The account is created the first time HEX starts. 12+ characters, letters with numbers or symbols.
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_NAME

@@ -23,7 +23,7 @@ class Safe extends React.Component {
     const home = () => { this.setState({ error: null }); if (DEMO) window.location.hash = '#/'; else window.location.assign('/'); };
     return (<div style={{ maxWidth: 560, margin: '12vh auto', padding: 24, fontFamily: 'Inter, system-ui, sans-serif', color: '#16205B' }}>
       <h1 style={{ fontSize: 28, margin: '0 0 8px' }}>This page didn’t load</h1>
-      <p style={{ color: '#5B6480', lineHeight: 1.5 }}>Something on this page went wrong. The rest of Strata is fine.</p>
+      <p style={{ color: '#5B6480', lineHeight: 1.5 }}>Something on this page went wrong. The rest of HEX is fine.</p>
       <p style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#A1361B', background: '#F6E9E5', padding: 10, borderRadius: 8, wordBreak: 'break-word' }}>{String(this.state.error?.message || this.state.error)}</p>
       <button onClick={home} style={{ font: 'inherit', fontWeight: 600, padding: '10px 18px', borderRadius: 999, border: '1px solid #16205B', background: '#16205B', color: '#fff', cursor: 'pointer' }}>Go to the home page</button>
     </div>);

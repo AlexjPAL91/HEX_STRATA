@@ -32,7 +32,7 @@ export function tablePdf(sections) {
   const pagesId = objs.length + 1 + pages.length * 2;
   const kids = [];
   pages.forEach((content, i) => {
-    const footer = `BT /F1 7 Tf ${M} 18 Td (${esc(`Strata · page ${i + 1} of ${pages.length}`)}) Tj ET`;
+    const footer = `BT /F1 7 Tf ${M} 18 Td (${esc(`HEX · page ${i + 1} of ${pages.length}`)}) Tj ET`;
     const body = content + '\n' + footer;
     const cid = add(`<< /Length ${Buffer.byteLength(body, 'latin1')} >>\nstream\n${body}\nendstream`);
     kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${cid} 0 R >>`));

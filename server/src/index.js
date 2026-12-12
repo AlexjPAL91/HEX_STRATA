@@ -18,7 +18,7 @@ if (config.schedulerEnabled) {
   const every = config.schedulerIntervalSec;
   await registerJob('Report scheduler', 'Runs scheduled reports and sends them to people, groups and areas', `Every ${every} s`, every);
   await registerJob('Automation date checks', 'Fires date-based automations, once per record per day', `Every ${every} s`, every);
-  await registerJob('Database statistics', 'Records every table’s rows, writes and size for Strata’s growth figures', 'Daily, first check after midnight', 86400);
+  await registerJob('Database statistics', 'Records every table’s rows, writes and size for HEX’s growth figures', 'Daily, first check after midnight', 86400);
   await registerJob('Job history clean-up', 'Removes job history older than 30 days', 'Daily', 86400);
   let lastDay = null;
   const daily = async () => {

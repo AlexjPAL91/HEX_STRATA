@@ -37,7 +37,7 @@ export default async function platformRoutes(app) {
     return { ok: true };
   });
 
-  // Landing page: where Strata opens, and which boards show on Pulse
+  // Landing page: where HEX opens, and which boards show on Pulse
   app.put('/api/me/landing', async (req) => {
     const body = parse(z.object({
       start: z.string().max(40).optional(),
@@ -146,7 +146,7 @@ export default async function platformRoutes(app) {
     // anyone signed in who can see a record linking to it may download; admins and the uploader always can
     // Vault files follow the document's category permissions; report outputs are open to anyone signed in;
     // anything else only to whoever uploaded it, and admins
-    const doc = null; // no Document Vault in Strata
+    const doc = null; // no Document Vault in HEX
     const linked = doc || await one('SELECT 1 FROM report_runs WHERE file_id = $1', [f.id]);
     const rec = await one('SELECT ref FROM record_files WHERE file_id = $1 LIMIT 1', [f.id]);
     if (rec) { const { resolveRef } = await import('./collab.js'); const r = await resolveRef(rec.ref); const acc = await accessFor(req.user); if (r && acc[r.area]) { reply.header('Content-Type', f.mime).header('Content-Disposition', `attachment; filename="${encodeURIComponent(f.name)}"`); return f.buffer; } }
@@ -170,7 +170,7 @@ export default async function platformRoutes(app) {
       const u = await c.one("INSERT INTO users (email, name, title, plant, is_admin, status) VALUES ($1, $2, $3, $4, $5, 'invited') RETURNING id, email, name", [b.email, b.name, b.title, b.plant, b.is_admin]);
       return { user: u, link: await issuePasswordLink(u.id, 'invite', c) };
     });
-    await sendMail({ to: user.email, subject: 'You’ve been invited to Strata', text: `Hi ${user.name},\n\nYou’ve been given an Strata account. Set your password here (the link works for 7 days):\n${link}\n` });
+    await sendMail({ to: user.email, subject: 'You’ve been invited to HEX', text: `Hi ${user.name},\n\nYou’ve been given an HEX account. Set your password here (the link works for 7 days):\n${link}\n` });
     await logActivity(req, 'Platform', 'Invited a user', user.email);
     return { ...user, inviteLink: link };
   });
@@ -192,7 +192,7 @@ export default async function platformRoutes(app) {
     if (!u) throw notFound();
     const link = await issuePasswordLink(u.id, 'reset', null);
     await q("UPDATE users SET status = CASE WHEN status = 'invited' THEN status ELSE 'needs_reset' END WHERE id = $1", [u.id]);
-    await sendMail({ to: u.email, subject: 'Reset your Strata password', text: `Hi ${u.name},\n\nUse this link to set a new password (it works for 24 hours):\n${link}\n` });
+    await sendMail({ to: u.email, subject: 'Reset your HEX password', text: `Hi ${u.name},\n\nUse this link to set a new password (it works for 24 hours):\n${link}\n` });
     await logActivity(req, 'Platform', 'Sent a password reset', u.email);
     return { ok: true, link };
   });

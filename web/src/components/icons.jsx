@@ -110,7 +110,7 @@ export function iconFor(name = '', id = '') {
 const AREA = {
   core: ['#E9C46A', '#3D2E05', 'pulse'], vault: ['#7A4FCF', '#fff', 'file'], treasury: ['#1E6B37', '#fff', 'bank'],
   operations: ['#C2571A', '#fff', 'pulse'], talent: ['#2F6FEB', '#fff', 'users'], admin: ['#14213D', '#fff', 'cog'],
-  cadence: ['#0E7C86', '#fff', 'briefcase'], tidemark: ['#1B6E8F', '#fff', 'shield'], paldb: ['#5B3FA0', '#fff', 'database'],
+  cadence: ['#0E7C86', '#fff', 'briefcase'], tidemark: ['#1B6E8F', '#fff', 'shield'], hex: ['#5B3FA0', '#fff', 'database'],
   access: ['#A1361B', '#fff', 'key'], caravan: ['#8A5A00', '#fff', 'truck'], covenant: ['#7A1F57', '#fff', 'pen'],
   relay: ['#C8405E', '#fff', 'ticket'], meridian: ['#16205B', '#fff', 'target'], voyage: ['#0F766E', '#fff', 'plane'],
   bulwark: ['#4B5563', '#fff', 'shield'], almanac: ['#854D0E', '#fff', 'book'], forge: ['#B45309', '#fff', 'wrench'],

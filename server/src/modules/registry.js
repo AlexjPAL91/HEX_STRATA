@@ -1,4 +1,4 @@
-// Strata on its own: the Strata area, Admin, and a hidden Core that holds the shared plumbing
+// HEX on its own: the HEX area, Admin, and a hidden Core that holds the shared plumbing
 // (notifications, approvals for workflows, preferences). Each folder under src/modules/<id> has a manifest (index.js),
 // optional migrations/*.sql, routes, datasets (pages and reports), import targets and seed data.
 import coreFull from './core/index.js';
@@ -6,7 +6,7 @@ import admin from './admin/index.js';
 import generated from './generated/index.js';
 import { extendStrata } from './strata/index.js';
 
-const strata = extendStrata(generated.find((m) => m.id === 'paldb'));
+const strata = extendStrata(generated.find((m) => m.id === 'hex'));
 // Core stays for its tables and routes, but has no pages, reports or menu of its own here
 const core = { ...coreFull, hidden: true, nav: [], pages: {}, datasets: {}, importTargets: {}, boards: undefined };
 

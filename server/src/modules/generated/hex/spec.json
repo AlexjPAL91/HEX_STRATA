@@ -1,6 +1,6 @@
 {
- "id": "paldb",
- "name": "Strata",
+ "id": "hex",
+ "name": "HEX",
  "code": "STR",
  "kind": "module",
  "landing": "db",
@@ -205,16 +205,16 @@
     ],
     [
      "psa_core",
-     "Strata workspace",
+     "HEX workspace",
      "Axis sample workspace (runs in the browser)",
      "8 tables",
      "This browser",
      "Healthy"
     ],
     [
-     "Strata app",
+     "HEX app",
      "PostgreSQL 16",
-     "This app: Strata itself",
+     "This app: HEX itself",
      "0.2 GB",
      "Neon on AWS",
      "Healthy"
@@ -441,7 +441,7 @@
      "Healthy"
     ],
     [
-     "Strata app",
+     "HEX app",
      "Neon point-in-time restore",
      "Continuous",
      "1 h / 0",

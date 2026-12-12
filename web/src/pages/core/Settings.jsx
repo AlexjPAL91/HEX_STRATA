@@ -54,7 +54,7 @@ export function Landing({ page }) {
     <>
       <Hero eyebrow="Core · Landing page" title={page.title} sub={page.sub}><button className="btn primary" onClick={save}>Save</button><button className="btn" onClick={() => { setBoards(boards.map((b) => ({ ...b, on: all.find((x) => x.id === b.id).default }))); setStart('pulse'); }}>Reset to default</button></Hero>
       <Notice kind="ok">{saved}</Notice>
-      <Card title="Start on"><Field label="Strata opens on"><select value={start} onChange={(e) => setStart(e.target.value)}>{starts.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></Field></Card>
+      <Card title="Start on"><Field label="HEX opens on"><select value={start} onChange={(e) => setStart(e.target.value)}>{starts.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></Field></Card>
       <Card title="Boards on Pulse" sub={`${boards.filter((b) => b.on).length} of ${boards.length} on`} end={<Tabs label="Area" value={area} onChange={setArea} items={[{ id: 'all', name: 'All areas' }, ...areas.map((a) => ({ id: a, name: a }))]} />}>
         <div className="rows">{boards.map((b, i) => { const d = all.find((x) => x.id === b.id); if (area !== 'all' && d.areaName !== area) return null; return (
           <div className="row" key={b.id}>

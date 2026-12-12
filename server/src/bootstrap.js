@@ -7,7 +7,7 @@ import { hashPassword, checkPassword } from './core/auth.js';
 export async function bootstrap(log = console) {
   const empty = !(await one('SELECT 1 FROM users LIMIT 1'));
   if (config.loadDemoData && empty) {
-    const password = config.adminPassword || process.env.SEED_PASSWORD || 'Strata-demo-2026!';
+    const password = config.adminPassword || process.env.SEED_PASSWORD || 'HEX-demo-2026!';
     
     await tx(async (c) => { const ctx = { passwordHash: await hashPassword(password), users: {} }; for (const m of MODULES) if (m.seed) await m.seed(c, ctx); });
     log.info?.('sample data loaded: sign in as alex.jackson@strata.example with ADMIN_PASSWORD (or the default demo password)');

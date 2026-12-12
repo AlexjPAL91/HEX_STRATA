@@ -1,4 +1,4 @@
-// How Strata looks for everyone: brand, the estate map, the table map and the Bedrock dashboard.
+// How HEX looks for everyone: brand, the estate map, the table map and the Bedrock dashboard.
 // Admins set it in Admin › Appearance; each person can still choose light or dark for themselves.
 import { z } from 'zod';
 import { one, q } from '../../db.js';
@@ -7,7 +7,7 @@ import { logActivity } from '../../lib/activity.js';
 
 export const SECTIONS = ['estate', 'tiles', 'attention', 'status', 'places', 'recent', 'pages'];
 export const DEFAULT_LOOK = {
-  brand: { name: 'Strata', tagline: 'Database estate', logo: null, scheme: 'blueprint', accent: null, mode: 'system', density: 'comfortable' },
+  brand: { name: 'HEX', tagline: 'by Strata', logo: null, scheme: 'blueprint', accent: null, mode: 'system', density: 'comfortable' },
   estate: { style: 'iso', colourBy: 'status', pipelines: true, canvas: 'dark', labels: 'full' },
   tables: { style: 'cards', columns: 6, links: 'straight' },
   dashboard: { sections: SECTIONS.map((id) => ({ id, on: true })), tiles: 'cards', chart: 'bars', columns: 2 },
@@ -52,17 +52,17 @@ export async function lookPublic(app) {
 
 export async function lookRoutes(app) {
   app.put('/api/admin/look', async (req) => {
-    if (!req.user.is_admin) throw forbidden('Only admins can change how Strata looks.');
+    if (!req.user.is_admin) throw forbidden('Only admins can change how HEX looks.');
     const v = parse(schema, req.body);
     await q(`INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES ('look', $1, now(), $2)
       ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now(), updated_by = $2`, [JSON.stringify(v), req.user.id]);
-    await logActivity(req, 'Strata', 'Changed the appearance', v.brand.name, { estate: v.estate.style, tables: v.tables.style });
+    await logActivity(req, 'HEX', 'Changed the appearance', v.brand.name, { estate: v.estate.style, tables: v.tables.style });
     return getLook();
   });
   app.delete('/api/admin/look', async (req) => {
-    if (!req.user.is_admin) throw forbidden('Only admins can change how Strata looks.');
+    if (!req.user.is_admin) throw forbidden('Only admins can change how HEX looks.');
     await q("DELETE FROM app_settings WHERE key = 'look'");
-    await logActivity(req, 'Strata', 'Reset the appearance to the defaults', 'Strata');
+    await logActivity(req, 'HEX', 'Reset the appearance to the defaults', 'HEX');
     return getLook();
   });
 }

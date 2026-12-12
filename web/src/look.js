@@ -1,6 +1,6 @@
 import { createContext, createElement, useContext } from 'react';
 
-// How Strata looks for everyone (Admin › Appearance). Kept in step with server/src/modules/strata/look.js.
+// How HEX looks for everyone (Admin › Appearance). Kept in step with server/src/modules/strata/look.js.
 export const SECTIONS = [
   ['estate', 'Estate map', 'The database estate, in the map style chosen above'],
   ['tiles', 'Figure tiles', 'Open, needs action, needs a look, finished'],
@@ -8,10 +8,10 @@ export const SECTIONS = [
   ['status', 'Where things stand', 'Every list by status'],
   ['places', 'Open work by place', 'Unfinished records by database or site'],
   ['recent', 'Latest added', 'The newest records'],
-  ['pages', 'Everything in Strata', 'A card for every page'],
+  ['pages', 'Everything in HEX', 'A card for every page'],
 ];
 export const DEFAULT_LOOK = {
-  brand: { name: 'Strata', tagline: 'Database estate', logo: null, scheme: 'blueprint', accent: null, mode: 'system', density: 'comfortable' },
+  brand: { name: 'HEX', tagline: 'by Strata', logo: null, scheme: 'blueprint', accent: null, mode: 'system', density: 'comfortable' },
   estate: { style: 'iso', colourBy: 'status', pipelines: true, canvas: 'dark', labels: 'full' },
   tables: { style: 'cards', columns: 6, links: 'straight' },
   dashboard: { sections: SECTIONS.map(([id]) => ({ id, on: true })), tiles: 'cards', chart: 'bars', columns: 2 },
@@ -55,10 +55,10 @@ export function applyTheme(look, prefs = {}) {
     r.style.setProperty('--accent-soft', dark ? mix(a, [18, 20, 26], 0.82) : mix(a, [255, 255, 255], 0.86));
     r.style.setProperty('--brand', mix(a, [10, 14, 30], 0.78));
   } else r.dataset.scheme = scheme === 'custom' ? 'blueprint' : scheme;
-  document.title = b.name || 'Strata';
+  document.title = b.name || 'HEX';
 }
 
-/** The logo: the uploaded picture, or Strata's layered mark in the accent colour. */
+/** The logo: the uploaded picture, or HEX's layered mark in the accent colour. */
 export function BrandMark({ look, size = 30 }) {
   const b = (look || DEFAULT_LOOK).brand;
   if (b.logo) return createElement('img', { src: b.logo, alt: '', style: { height: size, width: 'auto', maxWidth: size * 3, objectFit: 'contain', display: 'block' } });

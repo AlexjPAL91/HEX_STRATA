@@ -9,8 +9,8 @@ before(async () => {
 });
 after(async () => { await app.close(); (await import('../src/db.js')).pool.end(); });
 
-test('Strata pages are in the menu, and its own database is only for analysts, DBAs and admins', async () => {
-  const me = (await alex.call('GET', '/api/me')).json, s = me.areas.find((a) => a.id === 'paldb');
+test('HEX pages are in the menu, and its own database is only for analysts, DBAs and admins', async () => {
+  const me = (await alex.call('GET', '/api/me')).json, s = me.areas.find((a) => a.id === 'hex');
   assert.deepEqual(s.nav.find((g) => g[0] === 'THIS APP’S DATABASE')[1].map((i) => i[0]), ['dbHealth', 'dbSchema', 'dbChecks', 'dbJobs']);
   assert.equal(s.pages.db.component, 'StrataBedrock');
   const v = await diego.call('GET', '/api/strata/map');
@@ -18,18 +18,18 @@ test('Strata pages are in the menu, and its own database is only for analysts, D
   assert.equal((await priya.call('GET', '/api/strata/map')).status, 200, 'analyst');
 });
 
-test('table map of Strata’s own database: every table, its area, keys and real foreign-key links', async () => {
+test('table map of HEX’s own database: every table, its area, keys and real foreign-key links', async () => {
   const m = (await alex.call('GET', '/api/strata/map')).json;
   const { many, one } = await import('../src/db.js');
   const n = (await many("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'"))[0].n;
   assert.equal(m.tables.length, n, 'every table');
   const t = (x) => m.tables.find((y) => y.name === x);
-  assert.equal(t('users').area, 'platform'); assert.equal(t('str_dbestate').area, 'paldb'); assert.equal(t('strata_catalogs').area, 'platform');
+  assert.equal(t('users').area, 'platform'); assert.equal(t('str_dbestate').area, 'hex'); assert.equal(t('strata_catalogs').area, 'platform');
   assert.ok(!m.tables.some((x) => /^(trs_|cad_|doc_)/.test(x.name)), 'nothing from Axis’s other areas');
   assert.deepEqual(t('str_dbestate').pk, ['id']);
   assert.ok(m.links.some((l) => l.from === 'notifications' && l.to === 'users'));
   assert.equal(t('str_dbestate').rows, (await one('SELECT count(*)::int AS n FROM str_dbestate')).n);
-  assert.equal(t('str_dbestate').page.link, '/paldb/dbEstate');
+  assert.equal(t('str_dbestate').page.link, '/hex/dbEstate');
   assert.deepEqual(m.hiddenTargets, ['users', 'import_jobs', 'files']);
   const peek = (await alex.call('GET', '/api/strata/tables/users/sample')).json;
   assert.ok(peek.masked.includes('password_hash'));
@@ -40,7 +40,7 @@ test('database health, growth snapshot and data checks', async () => {
   const h = (await alex.call('GET', '/api/strata/health')).json;
   assert.ok(h.server.size > 0 && h.server.maxConns > 0 && h.server.version.startsWith('PostgreSQL'));
   assert.equal(h.totals.tables, h.tables.length);
-  assert.equal(h.tables.find((t) => t.name === 'str_dbpipes').link, '/paldb/dbPipes');
+  assert.equal(h.tables.find((t) => t.name === 'str_dbpipes').link, '/hex/dbPipes');
   const { snapshotStats } = await import('../src/modules/strata/catalog.js');
   assert.match(await snapshotStats(), /tables recorded/);
   assert.equal((await alex.call('GET', '/api/strata/health')).json.growth.history.length, 1);
@@ -48,7 +48,7 @@ test('database health, growth snapshot and data checks', async () => {
   const ds = (await alex.call('GET', '/api/datasets/str_dbestate')).json, k = ds.columns[0].key, first = ds.rows[0][k];
   assert.equal((await alex.call('POST', '/api/datasets/str_dbestate/rows', { values: { [k]: first } })).status, 200);
   const c = (await alex.call('GET', '/api/strata/checks')).json, by = (id) => c.find((x) => x.id === id);
-  assert.ok(by('dupes').items.some((i) => i.label === first && /Strata/.test(i.detail)));
+  assert.ok(by('dupes').items.some((i) => i.label === first && /HEX/.test(i.detail)));
   assert.ok(by('workflow'));
   assert.equal(by('no-key').count, 0, 'every table has a primary key');
 });
@@ -73,7 +73,7 @@ test('estate map: databases by place, pipelines between them, backups and catalo
   assert.equal(db('MES Monterrey').zone, 'On premises'); assert.equal(db('PAL_DW').zone, 'AWS'); assert.equal(db('S4P').zone, 'Azure');
   assert.equal(db('MES Monterrey').tone, 'bad'); assert.equal(db('MES Monterrey').backup.tone, 'bad');
   assert.equal(db('EBSPRD').sizeBytes, Math.round(4.8 * 1024 ** 4));
-  assert.equal(db('Strata app').catalog.source, 'live'); assert.equal(db('Axis app').catalog, null); assert.equal(db('EBSPRD').catalog.source, 'sample');
+  assert.equal(db('HEX app').catalog.source, 'live'); assert.equal(db('Axis app').catalog, null); assert.equal(db('EBSPRD').catalog.source, 'sample');
   const p = e.pipelines.find((x) => x.name === 'MES Monterrey → PAL_DW');
   assert.deepEqual([p.from, p.to, p.tone], [{ db: 'MES Monterrey' }, { db: 'PAL_DW' }, 'bad']);
   assert.ok(e.pipelines.find((x) => /Nexus/.test(x.name)).both);
@@ -90,7 +90,7 @@ test('estate map: databases by place, pipelines between them, backups and catalo
   assert.equal(ebs.status, 200); assert.equal(ebs.json.source, 'sample');
   assert.ok(ebs.json.areas.some((a) => a.id === 'AP')); assert.ok(ebs.json.links.some((l) => l.from === 'AP_INVOICES_ALL' && l.to === 'AP_SUPPLIERS'));
   assert.ok(ebs.json.links.some((l) => l.kind === 'lookup'));
-  assert.equal((await diego.call('GET', '/api/strata/map?db=Strata%20app')).status, 403, 'its own live database');
+  assert.equal((await diego.call('GET', '/api/strata/map?db=HEX%20app')).status, 403, 'its own live database');
   assert.equal((await diego.call('GET', '/api/strata/map?db=Axis%20app')).json.source, null, 'another Postgres, no catalog yet');
   assert.equal((await diego.call('GET', '/api/strata/map?db=Nope')).status, 404);
   const lims = (await alex.call('GET', '/api/strata/map?db=Quality%20LIMS')).json;
@@ -112,7 +112,7 @@ test('loading a catalog: only DBAs, from the catalog query result, and it replac
   assert.ok(m.links.some((l) => l.from === 'samples' && l.to === 'batches' && l.kind === 'fk'));
   assert.equal((await alex.call('GET', '/api/strata/estate')).json.databases.find((d) => d.name === 'Quality LIMS').catalog.tables, 3);
   assert.match((await alex.call('POST', '/api/strata/estate/catalog', { database: 'Quality LIMS', text: 'a,b\n1,2' })).json.error, /table_schema/);
-  assert.equal((await alex.call('POST', '/api/strata/estate/catalog', { database: 'Strata app', text: csv })).status, 403, 'Strata’s own database is read live');
+  assert.equal((await alex.call('POST', '/api/strata/estate/catalog', { database: 'HEX app', text: csv })).status, 403, 'HEX’s own database is read live');
   // JSON works too, and loading again replaces it
   const json = JSON.stringify([{ table_schema: 'telemetry', table_name: 'readings', column_name: '_id', data_type: 'ObjectId', is_pk: true }]);
   assert.equal((await alex.call('POST', '/api/strata/estate/catalog', { database: 'IoT telemetry', text: json })).json.tables, 1);

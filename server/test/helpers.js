@@ -23,7 +23,7 @@ export async function setup() {
   const { tx } = await import('../src/db.js');
   const { MODULES } = await import('../src/modules/registry.js');
   const { hashPassword } = await import('../src/core/auth.js');
-  const ctx = { passwordHash: await hashPassword('Strata-demo-2026!'), users: {} };
+  const ctx = { passwordHash: await hashPassword('HEX-demo-2026!'), users: {} };
   await tx(async (c) => { for (const m of MODULES) if (m.seed) await m.seed(c, ctx); });
   const { buildApp } = await import('../src/app.js');
   const app = await buildApp({ logger: false });
@@ -31,12 +31,12 @@ export async function setup() {
 }
 
 /** A signed-in client: call(method, url, body) → { status, json, headers, raw } */
-export async function signIn(app, email, password = 'Strata-demo-2026!') {
+export async function signIn(app, email, password = 'HEX-demo-2026!') {
   const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } });
   if (r.statusCode !== 200) throw new Error('login failed for ' + email + ': ' + r.body);
   const cookie = r.headers['set-cookie'].split(';')[0];
   const call = async (method, url, body, extra = {}) => {
-    const res = await app.inject({ method, url, payload: body, headers: { cookie, 'x-axis-csrf': '1', ...(extra.headers || {}) }, ...(extra.payloadRaw ? { payload: extra.payloadRaw } : {}) });
+    const res = await app.inject({ method, url, payload: body, headers: { cookie, 'x-hex-csrf': '1', ...(extra.headers || {}) }, ...(extra.payloadRaw ? { payload: extra.payloadRaw } : {}) });
     let json = null; try { json = res.json(); } catch { /* not json */ }
     return { status: res.statusCode, json, headers: res.headers, raw: res.rawPayload };
   };

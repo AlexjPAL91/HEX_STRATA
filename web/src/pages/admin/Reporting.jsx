@@ -118,15 +118,15 @@ export function Scheduler({ page }) {
           <Field label="At"><input type="time" value={f.time_of_day} onChange={(e) => setF({ ...f, time_of_day: e.target.value })} /></Field>
           <Field label="Time zone"><input value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })} /></Field>
         </div>
-        <Tabs label="Deliver" value={f.dest_kind} onChange={(k) => setF({ ...f, dest_kind: k, dest_target: '' })} items={[{ id: 'axis', name: 'Keep in Strata' }, { id: 'user', name: 'A person' }, { id: 'group', name: 'A user group' }, { id: 'module', name: 'All users of a module' }]} />
+        <Tabs label="Deliver" value={f.dest_kind} onChange={(k) => setF({ ...f, dest_kind: k, dest_target: '' })} items={[{ id: 'axis', name: 'Keep in HEX' }, { id: 'user', name: 'A person' }, { id: 'group', name: 'A user group' }, { id: 'module', name: 'All users of a module' }]} />
         {f.dest_kind !== 'axis' && <Field label="Who"><select value={f.dest_target} onChange={(e) => setF({ ...f, dest_target: e.target.value })}><option value="">Choose…</option>{dests.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></Field>}
-        <Notice>{f.dest_kind === 'axis' ? 'Each run is kept in Strata under Report runs.' : who ? `Goes to ${who.length} ${who.length === 1 ? 'person' : 'people'}: ${who.map((p) => p.name).slice(0, 10).join(', ')}${who.length > 10 ? '…' : ''}. Also kept in Strata.` : 'Pick who gets it.'}</Notice>
-        <Tabs label="Format" value={f.format} onChange={(v) => setF({ ...f, format: v })} items={[{ id: 'pdf', name: 'PDF' }, { id: 'xlsx', name: 'Excel' }, { id: 'csv', name: 'CSV' }, { id: 'link', name: 'Link in Strata' }]} />
+        <Notice>{f.dest_kind === 'axis' ? 'Each run is kept in HEX under Report runs.' : who ? `Goes to ${who.length} ${who.length === 1 ? 'person' : 'people'}: ${who.map((p) => p.name).slice(0, 10).join(', ')}${who.length > 10 ? '…' : ''}. Also kept in HEX.` : 'Pick who gets it.'}</Notice>
+        <Tabs label="Format" value={f.format} onChange={(v) => setF({ ...f, format: v })} items={[{ id: 'pdf', name: 'PDF' }, { id: 'xlsx', name: 'Excel' }, { id: 'csv', name: 'CSV' }, { id: 'link', name: 'Link in HEX' }]} />
         <div style={{ display: 'flex', gap: 8 }}><button className="btn primary" disabled={!f.target} onClick={save}>{edit ? 'Save changes' : 'Create schedule'}</button>{edit && <button className="btn" onClick={() => { setEdit(null); setF(blank); }}>Cancel</button>}</div>
       </Card>
       <Card title="Schedules" sub={`${list.filter((s) => s.enabled).length} active`}><div className="rows">{list.map((s) => (
         <div className="row" key={s.id} style={{ opacity: s.enabled ? 1 : 0.6 }}>
-          <span className="main"><span className="title">{s.target_name}</span><span className="sub">{s.freq} · {s.day || 'weekdays'} · {s.time_of_day} {s.timezone} · {s.format.toUpperCase()}</span><span className="sub">{s.dest_kind === 'axis' ? 'Kept in Strata' : `To ${s.recipients} ${s.recipients === 1 ? 'person' : 'people'}`}</span></span>
+          <span className="main"><span className="title">{s.target_name}</span><span className="sub">{s.freq} · {s.day || 'weekdays'} · {s.time_of_day} {s.timezone} · {s.format.toUpperCase()}</span><span className="sub">{s.dest_kind === 'axis' ? 'Kept in HEX' : `To ${s.recipients} ${s.recipients === 1 ? 'person' : 'people'}`}</span></span>
           <span className="muted">{s.enabled ? 'Next ' + dateTime(s.next_run_at) : 'Paused'}</span>
           <button className="btn small" onClick={() => act(() => api.put(`/api/reports/schedules/${s.id}`, { ...pick(s), enabled: !s.enabled }), s.enabled ? 'Paused.' : 'Resumed.')}>{s.enabled ? 'Pause' : 'Resume'}</button>
           <button className="btn small" onClick={() => act(() => api.post(`/api/reports/schedules/${s.id}/run-now`), 'Ran now. See Report runs.')}>Run now</button>

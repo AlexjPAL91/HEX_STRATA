@@ -1,7 +1,7 @@
-// Sample table catalogs for the databases in Strata's estate (all but Axis's own, which is read live).
+// Sample table catalogs for the databases in HEX's estate (all but Axis's own, which is read live).
 // Each table: [schema, table, rows, size in MB, note, columns]. Columns are "name type", with * for the primary key,
 // >table.column for a foreign key, and ~table.column for a lookup (a link not enforced by the database).
-// Loaded by the seed only when sample data is on; a real catalog loaded in Strata replaces a sample one.
+// Loaded by the seed only when sample data is on; a real catalog loaded in HEX replaces a sample one.
 
 export const SAMPLE_CATALOGS = {
   'MES Monterrey': [

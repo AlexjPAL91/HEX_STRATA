@@ -39,11 +39,11 @@ function Shell() {
   const start = useMemo(() => {
     const s = me.landing?.start;
     const owner = s && me.areas.find((a) => a.pages[s]);
-    return owner ? `/${owner.id}/${s}` : me.areas.find((a) => a.id === 'paldb') ? '/paldb/db' : `/${me.areas[0]?.id}/${me.areas[0]?.landing}`;
+    return owner ? `/${owner.id}/${s}` : me.areas.find((a) => a.id === 'hex') ? '/hex/db' : `/${me.areas[0]?.id}/${me.areas[0]?.landing}`;
   }, [me]);
   return (
     <div className="shell">
-      {DEMO && <div className="demo-banner" role="note"><strong>Strata demo</strong> · sample database estate, signed in as Alex Jackson (admin). Look around freely; Admin › Appearance and statuses can be changed and reset when you reload. Saving, importing and downloads work in the deployed app.</div>}
+      {DEMO && <div className="demo-banner" role="note"><strong>HEX demo</strong> · sample database estate, signed in as Alex Jackson (admin). Look around freely; Admin › Appearance and statuses can be changed and reset when you reload. Saving, importing and downloads work in the deployed app.</div>}
       <Sidebar hidden={!menu} />
       <div className="content">
         <TopBar onMenu={() => setMenu(!menu)} />
@@ -64,7 +64,7 @@ function Shell() {
 function Sidebar({ hidden }) {
   const me = useSession();
   const { pathname } = useLocation();
-  const areaId = pathname.split('/')[1] || 'paldb';
+  const areaId = pathname.split('/')[1] || 'hex';
   const { look } = useLook();
   const area = me.areas.find((a) => a.id === areaId) || me.areas[0];
   const [open, setOpen] = useState(false);
@@ -111,12 +111,12 @@ function TopBar({ onMenu }) {
   return (
     <div className="topbar">
       <button type="button" className="icon-btn" aria-label="Show or hide the menu" onClick={onMenu}><Icon name="menu" size={18} /></button>
-      <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/paldb/db?q=${encodeURIComponent(q.trim())}`); }}>
+      <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/hex/db?q=${encodeURIComponent(q.trim())}`); }}>
         <Icon name="search" size={17} style={{ color: 'var(--ink3)' }} /><input aria-label="Find a database" placeholder="Find a database, platform or place…" value={q} onChange={(e) => setQ(e.target.value)} />
       </form>
       <div className="who">
         <span className="name"><strong>{me.user.name}</strong><small>{me.user.is_admin ? 'Admin' : me.user.title}</small></span>
-        <Link className="avatar" to="/paldb/prefs" aria-label="Your preferences">{initials}</Link>
+        <Link className="avatar" to="/hex/prefs" aria-label="Your preferences">{initials}</Link>
         <button type="button" className="icon-btn" aria-label="Sign out" onClick={out}><Icon name="logout" size={18} /></button>
       </div>
     </div>

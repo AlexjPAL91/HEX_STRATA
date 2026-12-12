@@ -15,9 +15,9 @@ export default {
   ],
   pages: {
     scorecards: { title: ['How each site', 'is doing'], sub: 'The headline number from each module, for the group and for each site, against its target.', component: 'Scorecards' },
-    forms: { title: ['Ask for', 'something'], sub: 'Every request form across Strata that you can fill in.', component: 'Forms' },
+    forms: { title: ['Ask for', 'something'], sub: 'Every request form across HEX that you can fill in.', component: 'Forms' },
     pulse: { title: ['What needs you,', 'what you need'], sub: 'What needs you today, from every area you use.', component: 'Pulse' },
-    calendar: { title: ['Your', 'calendar'], sub: 'Meetings, deadlines and events from Strata and imported calendars.', component: 'Calendar' },
+    calendar: { title: ['Your', 'calendar'], sub: 'Meetings, deadlines and events from HEX and imported calendars.', component: 'Calendar' },
     notifications: { title: ['Your', 'notifications'], sub: 'Alerts and updates from every app.', component: 'Notifications' },
     tasks: { title: ['Your', 'tasks'], sub: 'Everything assigned to you, with what each one is waiting on.', component: 'Tasks' },
     approvals: { title: ['Waiting for', 'your sign-off'], sub: 'Approvals from every area in one queue.', component: 'Approvals' },
@@ -25,9 +25,9 @@ export default {
     reports: { title: ['Every report', 'you can see'], sub: 'Run any report from the areas you use, or a whole area’s pack, and download it.', component: 'Reports' },
     reportRuns: { title: ['Reports', 'sent to you'], sub: 'Reports you ran and reports scheduled to you.', component: 'ReportRuns' },
     time: { title: ['Time', 'entry'], sub: 'Log your hours by day; submit the week when you’re done.', component: 'Time' },
-    import: { title: ['Bring it', 'into Strata'], sub: 'Import a file into any area you can change: bank statements, invoices, calendars, time, documents and more.', component: 'Import' },
+    import: { title: ['Bring it', 'into HEX'], sub: 'Import a file into any area you can change: bank statements, invoices, calendars, time, documents and more.', component: 'Import' },
     prefs: { title: ['Your', 'preferences'], sub: 'Colours, layout and notifications, just for you.', component: 'Preferences' },
-    landing: { title: ['Make it', 'yours'], sub: 'Choose where Strata opens, and pick boards from any area for Pulse.', component: 'Landing' },
+    landing: { title: ['Make it', 'yours'], sub: 'Choose where HEX opens, and pick boards from any area for Pulse.', component: 'Landing' },
   },
   datasets: {
     core_tasks: { name: 'Tasks', description: 'Every task, with owner, due date and status.', status: 'status', statusLabels: TASK_STATUS,

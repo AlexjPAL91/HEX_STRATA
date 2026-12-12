@@ -11,7 +11,7 @@ const TONE = { bad: ['Needs action', 'var(--m-bad)'], warn: ['Needs a look', 'va
 const PILL = { bad: 'bad', warn: 'warn', ok: 'info', done: 'good' };
 const HALF = new Set(['attention', 'status', 'places', 'recent']);
 
-/** Strata's home: the sections chosen in Admin › Appearance, in that order. */
+/** HEX's home: the sections chosen in Admin › Appearance, in that order. */
 export function StrataBedrock({ area, page, dash: given, preview = false }) {
   const { look } = useLook();
   const cfg = given || look.dashboard;

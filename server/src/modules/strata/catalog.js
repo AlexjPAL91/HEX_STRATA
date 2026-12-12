@@ -1,4 +1,4 @@
-// The Strata database described from PostgreSQL's own catalog: tables, columns, keys and links,
+// The HEX database described from PostgreSQL's own catalog: tables, columns, keys and links,
 // each table matched to the area or module whose migration created it.
 import fs from 'node:fs';
 import { many, one, q } from '../../db.js';

@@ -1,10 +1,10 @@
-# Deploying Strata
+# Deploying HEX
 
 ## What you need
 
 - A Linux host or container platform with Docker (2 vCPU, 4 GB RAM is plenty to start; add memory if many people import large spreadsheets).
 - PostgreSQL 14 or newer. The bundled `db` service is fine for one server; a managed database (Azure Database for PostgreSQL, Amazon RDS, Cloud SQL) is better for production because of backups and failover.
-- HTTPS in front of Strata (a load balancer, Azure Front Door, nginx, Caddy, Traefik).
+- HTTPS in front of HEX (a load balancer, Azure Front Door, nginx, Caddy, Traefik).
 - An SMTP account for invites, password resets and scheduled reports.
 
 ## First start
@@ -16,7 +16,7 @@
 
 ## HTTPS
 
-Strata listens on port 8080 over plain HTTP and trusts `X-Forwarded-*` headers from your proxy. Example Caddyfile:
+HEX listens on port 8080 over plain HTTP and trusts `X-Forwarded-*` headers from your proxy. Example Caddyfile:
 
 ```
 strata.your-company.com {
@@ -36,7 +36,7 @@ Uploads, imported documents and report outputs are stored under `STORAGE_DIR` (t
 
 ## Optional file readers
 
-The image includes LibreOffice (older Office formats) and Tesseract with Poppler (scanned PDFs and images). To build a smaller image without them, set `OFFICE=0` and/or `OCR=0` in `.env`; Strata then explains in the import screen which formats need them. `OCR_URL` can point at an external OCR service instead.
+The image includes LibreOffice (older Office formats) and Tesseract with Poppler (scanned PDFs and images). To build a smaller image without them, set `OFFICE=0` and/or `OCR=0` in `.env`; HEX then explains in the import screen which formats need them. `OCR_URL` can point at an external OCR service instead.
 
 ## Backups
 
@@ -55,7 +55,7 @@ Point every server at the same database and the same storage. The report schedul
 ## Security notes
 
 - Passwords are hashed with bcrypt (cost 12); sessions are random 256-bit tokens stored hashed, in httpOnly SameSite cookies that expire after `SESSION_HOURS` of inactivity.
-- Every change needs the `x-axis-csrf` header, which other sites cannot send.
+- Every change needs the `x-hex-csrf` header, which other sites cannot send.
 - Sign-in and password links are rate-limited. Suspending a user ends their sessions at once.
 - Every change is written to the activity log (Admin › Activity), with the person and IP address.
 - Imports are read in the server process; set `MAX_UPLOAD_MB` to the largest file you expect. Malware scanning of uploads should be added at your proxy or storage layer if your policy requires it.
@@ -63,7 +63,7 @@ Point every server at the same database and the same storage. The report schedul
 ## Microsoft sign-in and automations
 
 - Sign in with Microsoft: [docs/MICROSOFT-SIGN-IN.md](docs/MICROSOFT-SIGN-IN.md).
-- Automations run in the server; date-based rules are checked every `SCHEDULER_INTERVAL_SEC` and fire once per record per day. On Render's free plan they only run while Strata is awake (the UptimeRobot ping keeps it awake).
+- Automations run in the server; date-based rules are checked every `SCHEDULER_INTERVAL_SEC` and fire once per record per day. On Render's free plan they only run while HEX is awake (the UptimeRobot ping keeps it awake).
 
 ## Health
 
