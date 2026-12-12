@@ -9,6 +9,7 @@ import { Icon, iconFor, areaLook } from './components/icons.jsx';
 import { FormFill } from './pages/Forms.jsx';
 import { Login, SetPassword } from './pages/Auth.jsx';
 import { LookProvider, useLook, withDefaults, applyTheme, BrandMark } from './look.js';
+import { workspacesFor, workspaceOf, youGroup, AlertsProvider, WorkspaceTabs, StatusChip, useAlerts } from './workspaces.jsx';
 
 export const Session = createContext(null);
 export const useSession = () => useContext(Session);
@@ -41,12 +42,18 @@ function Shell() {
     const owner = s && me.areas.find((a) => a.pages[s]);
     return owner ? `/${owner.id}/${s}` : me.areas.find((a) => a.id === 'hex') ? '/hex/db' : `/${me.areas[0]?.id}/${me.areas[0]?.landing}`;
   }, [me]);
+  const list = useMemo(() => workspacesFor(me), [me]);
+  const ws = workspaceOf(list, loc.pathname);
   return (
+    <AlertsProvider>
     <div className="shell">
       {DEMO && <div className="demo-banner" role="note"><strong>Hex demo</strong> · sample database estate, signed in as Alex Jackson (admin). Look around freely; Admin › Appearance and statuses can be changed and reset when you reload. Saving, importing and downloads work in the deployed app.</div>}
-      <Sidebar hidden={!menu} />
+      <Sidebar hidden={!menu} list={list} ws={ws} />
       <div className="content">
-        <TopBar onMenu={() => setMenu(!menu)} />
+        <div className="top-stack">
+          <TopBar onMenu={() => setMenu(!menu)} />
+          <WorkspaceTabs list={list} current={ws} />
+        </div>
         <main className="page" key={loc.pathname}>
           <Routes>
             <Route path="/" element={<Navigate to={start} replace />} />
@@ -58,17 +65,18 @@ function Shell() {
         </main>
       </div>
     </div>
+    </AlertsProvider>
   );
 }
 
-function Sidebar({ hidden }) {
+function Sidebar({ hidden, list, ws }) {
   const me = useSession();
-  const { pathname } = useLocation();
-  const areaId = pathname.split('/')[1] || 'hex';
   const { look } = useLook();
-  const area = me.areas.find((a) => a.id === areaId) || me.areas[0];
+  const { alerts } = useAlerts();
   const [open, setOpen] = useState(false);
-  const builtIn = me.areas.filter((a) => a.kind === 'area'), mods = me.areas.filter((a) => a.kind === 'module');
+  const you = youGroup(me);
+  const area = me.areas.find((a) => a.id === ws.area);
+  const link = (areaId, [id, name]) => <NavLink key={id} to={`/${areaId}/${id}`} className={({ isActive }) => (isActive ? 'active' : '')}><Icon name={areaId === 'hex' && id === area?.landing ? 'home' : iconFor(name, id)} size={17} /><span className="nav-label">{name}</span>{id === 'notifications' && me.unread > 0 && <span className="count">{me.unread}</span>}</NavLink>;
   return (
     <aside className={`sidebar ${hidden ? 'hidden' : ''}`}>
       <Link to="/" className="brand" aria-label={`${look.brand.name} home`}>
@@ -76,31 +84,33 @@ function Sidebar({ hidden }) {
         <span className="brand-text"><span className="brand-name">{look.brand.name}</span>{look.brand.tagline && <span className="brand-tag">{look.brand.tagline}</span>}</span>
       </Link>
       <div className="selector">
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="grid-icon" aria-hidden="true" style={{ background: areaLook(area).bg, color: areaLook(area).ink }}><Icon name={areaLook(area).icon} size={17} /></span>
-          <span style={{ flex: 1 }}><small>APPLICATION SELECTOR</small><strong>{area.name}</strong></span><Icon name={open ? 'down' : 'chevron'} size={16} />
+        <button type="button" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}>
+          <span className="grid-icon" aria-hidden="true"><Icon name={ws.icon} size={17} /></span>
+          <span style={{ flex: 1, minWidth: 0 }}><small>WORKSPACE</small><strong>{ws.name}</strong></span>
+          <StatusChip s={alerts?.[ws.id]} compact /><Icon name={open ? 'down' : 'chevron'} size={16} />
         </button>
         {open && (
           <div className="selector-menu" onClick={() => setOpen(false)}>
-            {builtIn.map((a) => <Link key={a.id} to={`/${a.id}/${a.landing}`} aria-current={a.id === area.id}><Badge a={a} /><span><strong>{a.name}</strong><br /><span className="muted">{a.pages[a.landing]?.title.join(' ')}</span></span></Link>)}
-            {mods.length > 0 && <div className="group">MODULES</div>}
-            {mods.map((a) => <Link key={a.id} to={`/${a.id}/${a.landing}`} aria-current={a.id === area.id}><Badge a={a} /><span><strong>{a.name}</strong><br /><span className="muted">{a.pages[a.landing]?.title.join(' ')}</span></span></Link>)}
+            {list.map((w) => <Link key={w.id} to={w.home} aria-current={w.id === ws.id}>
+              <span className="code-badge ws-badge" aria-hidden="true"><Icon name={w.icon} size={15} /></span>
+              <span style={{ flex: 1, minWidth: 0 }}><strong>{w.name}</strong><br /><span className="muted">{alerts?.[w.id]?.text || w.blurb}</span></span>
+              <StatusChip s={alerts?.[w.id]} compact /></Link>)}
           </div>
         )}
       </div>
-      <nav className="nav" aria-label="Main">
-        {area.nav.map(([g, items]) => (
-          <div key={g}>
-            <div className="nav-group">{g}</div>
-            {items.map(([id, name]) => <NavLink key={id} to={`/${area.id}/${id}`} className={({ isActive }) => (isActive ? 'active' : '')}><Icon name={id === area.landing ? 'pulse' : iconFor(name, id)} size={17} /><span className="nav-label">{name}</span>{id === 'notifications' && me.unread > 0 && <span className="count">{me.unread}</span>}</NavLink>)}
+      <nav className="nav" aria-label={`${ws.name} pages`}>
+        {ws.groups.map(([g, items]) => (
+          <div key={g || ws.id}>
+            {g && <div className="nav-group">{g}</div>}
+            {items.map((it) => link(ws.area, it))}
           </div>
         ))}
+        {you && <div className="nav-you"><div className="nav-group">YOU</div>{you[1].map((it) => link('hex', it))}</div>}
       </nav>
     </aside>
   );
 }
 
-const Badge = ({ a }) => { const l = areaLook(a); return <span className="code-badge" style={{ background: l.bg, color: l.ink }}><Icon name={l.icon} size={15} /></span>; };
 
 function TopBar({ onMenu }) {
   const me = useSession();
@@ -139,7 +149,7 @@ function PageView({ record = false }) {
   const Comp = record && p.dataset ? RecordPage : p.component ? PAGES[p.component] : DatasetPage;
   return (
     <>
-      <div className="crumbs"><Link to="/">Home</Link><span>›</span><Link to={`/${a.id}`}>{a.name}</Link><span>›</span><span>{a.nav.flatMap(([, i]) => i).find(([id]) => id === page)?.[1] || p.title.join(' ')}</span></div>
+      <div className="crumbs"><Link to="/">Home</Link><span>›</span>{((w) => <Link to={w?.home || `/${a.id}`}>{w?.name || a.name}</Link>)(workspaceOf(workspacesFor(me), `/${area}/${page}`))}<span>›</span><span>{a.nav.flatMap(([, i]) => i).find(([id]) => id === page)?.[1] || p.title.join(' ')}</span></div>
       {Comp ? <Comp area={a} page={p} pageId={page} /> : <Notice kind="error">This page isn’t built yet.</Notice>}
     </>
   );

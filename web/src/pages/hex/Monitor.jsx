@@ -318,7 +318,7 @@ function IncidentTable({ page }) {
       <Card title="Incidents" end={r && <Tabs label="Show" value={st} onChange={setSt} items={[{ id: 'live', name: 'Not resolved', count: r.counts.live }, { id: 'open', name: 'Open', count: r.counts.open },
         { id: 'acknowledged', name: 'Acknowledged', count: r.counts.acknowledged }, { id: 'resolved', name: 'Resolved', count: r.counts.resolved }, { id: 'all', name: 'All' }]} />}>
         {!r ? <Loading /> : <div className="table-wrap" style={{ maxHeight: 680 }}><table className="data">
-          <thead><tr><th>Severity</th><th>Incident</th><th>Database</th><th>Status</th><th>Opened</th><th className="num">Lasted</th><th className="num">Now · worst</th><th>Who</th></tr></thead>
+          <thead><tr><th>Severity</th><th>Incident</th><th>Database</th><th>Status</th><th>Opened</th><th className="num">How long</th><th className="num">Now · worst</th><th>Who</th></tr></thead>
           <tbody>{r.items.map((i) => <tr key={i.id}>
             <td><Pill m={SEV} k={i.severity} /></td><td><Link className="link" to={`/hex/incidents/${i.id}`}>{i.title}</Link></td><td><Link className="link" to={`/hex/monDb/${i.target.id}`}>{i.target.name}</Link></td>
             <td><Pill m={IST} k={i.status} />{i.resolved?.auto && <div className="muted" style={{ fontSize: 12 }}>cleared by itself</div>}</td><td>{dateTime(i.openedAt)}</td>

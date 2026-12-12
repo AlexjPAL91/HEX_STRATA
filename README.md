@@ -8,6 +8,9 @@ Built from Axis's Hex module (Node 22, Fastify 5, PostgreSQL 16, React 18 with V
 
 PostgreSQL is monitored today; SQL Server, Oracle, MySQL, MongoDB and Snowflake, and an agent for databases Hex can’t reach directly, come next. See [docs/MONITORING.md](docs/MONITORING.md).
 
+## Getting around
+Hex is split into **workspaces**: Estate (home: Bedrock), Monitoring, Governance, Hex database and Admin. Pick one from the **Workspace** picker at the top of the sidebar, or from the tabs along the top of every page. The sidebar lists the chosen workspace's pages. Each tab and each entry in the picker shows that workspace's alert level with an icon, a colour and a count: red for needs action, amber for needs a look, green for all clear. They refresh every 30 seconds. Viewers don't see Hex database (its pages are for analysts and DBAs), and only admins see Admin.
+
 ## What's in it
 - **Bedrock**: the home page. An estate map of every database in **Databases**, grouped by where it runs, coloured by status and sized by size, with pipelines between them, a details panel (backups, pipelines in and out, tables) and a comparison table. It grows as databases are added. Below it: figure tiles, what needs attention, where things stand, open work by place and the latest records.
 - **Table map** for each database: schemas as areas, keys, foreign keys and lookups. Hex's own database is read live; other databases use a catalog a DBA loads by running the catalog query for PostgreSQL, SQL Server, Oracle, Snowflake, SAP HANA or MongoDB and uploading the result. Sample catalogs come with the sample estate.

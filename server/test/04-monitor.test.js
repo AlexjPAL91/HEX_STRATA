@@ -171,3 +171,19 @@ test('clean-up keeps readings for the retention period', async () => {
   const { cleanUp } = await import('../src/monitor/index.js');
   assert.match(await cleanUp(), /^Removed 1 readings/);
 });
+
+test('workspace alerts for the top tabs, by role', async () => {
+  const { tick } = await import('../src/monitor/index.js');
+  const r = (await morgan.call('POST', '/api/monitor/targets', { ...target(), name: 'Gone', port: 5999 })).json;
+  const v = (await diego.call('GET', '/api/hex/alerts')).json;
+  assert.deepEqual(Object.keys(v).sort(), ['estate', 'governance', 'monitoring'], 'viewers: no Hex database or Admin');
+  assert.equal(v.monitoring.level, 'bad'); assert.match(v.monitoring.text, /critical alert.*1 down/);
+  assert.equal(v.estate.level, 'bad'); assert.ok(v.estate.count > 0);
+  const a = (await alex.call('GET', '/api/hex/alerts')).json;
+  assert.ok(a.appdb && a.admin, 'admins see every workspace');
+  assert.ok(['bad', 'warn', 'ok'].includes(a.appdb.level));
+  await morgan.call('DELETE', `/api/monitor/targets/${r.id}`);
+  await morgan.call('POST', `/api/monitor/targets/${tid}/poll`);
+  assert.notEqual((await diego.call('GET', '/api/hex/alerts')).json.monitoring.level, 'bad');
+  void tick;
+});

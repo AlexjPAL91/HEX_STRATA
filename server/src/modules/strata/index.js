@@ -11,6 +11,7 @@ import { logActivity } from '../../lib/activity.js';
 import { one as oneRow } from '../../db.js';
 import { lookRoutes } from './look.js';
 import monitorRoutes from '../../monitor/routes.js';
+import { toneOf } from '../generated/factory.js';
 
 const ROLES = ['analyst', 'dba'];
 async function guard(req) {
@@ -123,7 +124,58 @@ export async function jobsAndChanges(kind) {
   return { jobs: jobs.map((j) => ({ ...j, runs: Number(j.runs), failures: Number(j.failures), next: j.last_start ? new Date(new Date(j.last_start).getTime() + j.every_sec * 1000) : null, recent: runs.filter((r) => r.job === j.name) })), log };
 }
 
+/**
+ * Each workspace's alert level for the top tabs: { level: bad | warn | ok | none, count, text }.
+ * Monitoring: critical incidents and unreachable databases are bad, warnings warn.
+ * Estate and Governance: records whose status needs action are bad, needs a look warn.
+ * Hex database: failing data checks by severity (analysts and DBAs). Admin: failed jobs and automations, stale invitations (admins).
+ */
+let appdbCache = { at: 0, v: null };
+export async function workspaceAlerts(user, role) {
+  const say = (bad, warn, badText, warnText, okText, none = false) => ({
+    level: none ? 'none' : bad ? 'bad' : warn ? 'warn' : 'ok', count: bad || warn || 0,
+    text: [bad ? badText(bad) : '', warn ? warnText(warn) : ''].filter(Boolean).join(' · ') || okText });
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const out = {};
+
+  const mon = await one(`SELECT (SELECT count(*)::int FROM mon_targets) AS targets,
+      (SELECT count(*)::int FROM mon_targets WHERE enabled AND state = 'down') AS down,
+      (SELECT count(*)::int FROM mon_incidents WHERE status <> 'resolved' AND severity = 'critical') AS crit,
+      (SELECT count(*)::int FROM mon_incidents WHERE status <> 'resolved' AND severity = 'warning') AS warn`);
+  out.monitoring = say(mon.crit, mon.warn, (n) => plural(n, 'critical alert', 'critical alerts') + (mon.down ? `, ${mon.down} down` : ''), (n) => plural(n, 'warning', 'warnings'),
+    `All ${plural(mon.targets, 'database', 'databases')} within their rules`, !mon.targets);
+  if (!mon.targets) out.monitoring.text = 'Nothing monitored yet';
+
+  const tally = async (tables) => {
+    let bad = 0, warn = 0;
+    for (const t of tables) for (const r of await many(`SELECT status FROM ${t}`).catch(() => [])) { const x = toneOf(r.status); if (x === 'bad') bad++; else if (x === 'warn') warn++; }
+    return [bad, warn];
+  };
+  const [eb, ew] = await tally(['str_dbestate', 'str_dbpipes', 'str_dbbackups']);
+  // a monitored database that is down counts against the estate too
+  out.estate = say(eb, ew, (n) => `${n} need action`, (n) => `${n} need a look`, 'Nothing needs attention');
+  const [gb, gw] = await tally(['str_dbquality', 'str_dbaccess']);
+  out.governance = say(gb, gw, (n) => `${n} failing or flagged`, (n) => `${n} to review`, 'All rules passing');
+
+  if (role === 'analyst' || role === 'dba') {
+    if (Date.now() - appdbCache.at > 60e3) {
+      const c = await checks().catch(() => []);
+      appdbCache = { at: Date.now(), v: [c.filter((x) => x.severity === 'high' && x.count).reduce((n, x) => n + x.count, 0), c.filter((x) => x.severity === 'medium' && x.count).reduce((n, x) => n + x.count, 0)] };
+    }
+    const [hb, hw] = appdbCache.v;
+    out.appdb = say(hb, hw, (n) => plural(n, 'serious problem', 'serious problems'), (n) => plural(n, 'thing to check', 'things to check'), 'Healthy');
+  }
+  if (user.is_admin) {
+    const a = await one(`SELECT (SELECT count(*)::int FROM jobs WHERE ok = false) AS jobs,
+        (SELECT count(*)::int FROM automation_runs WHERE NOT ok AND at > now() - interval '7 days') AS autos,
+        (SELECT count(*)::int FROM users WHERE status = 'invited' AND created_at < now() - interval '14 days') AS invites`);
+    out.admin = say(a.jobs + a.autos, a.invites, (n) => plural(n, 'failed job or automation', 'failed jobs or automations'), (n) => plural(n, 'stale invitation', 'stale invitations'), 'All in order');
+  }
+  return out;
+}
+
 async function routes(app) {
+  app.get('/api/hex/alerts', { preHandler: member }, async (req) => workspaceAlerts(req.user, req.user.is_admin ? 'dba' : (await accessFor(req.user)).hex));
   const pre = { preHandler: guard };
   // any Hex role can see the estate and the catalogs of other databases; Hex’s own live database needs analyst or DBA
   app.get('/api/strata/estate', { preHandler: member }, async () => estate());
