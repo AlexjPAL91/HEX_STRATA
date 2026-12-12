@@ -16,7 +16,23 @@ export const DEFAULT_LOOK = {
   tables: { style: 'cards', columns: 6, links: 'straight' },
   dashboard: { sections: SECTIONS.map(([id]) => ({ id, on: true })), tiles: 'cards', chart: 'bars', columns: 2 },
 };
-export const SCHEMES = [['hex', 'Hex', '#3EFD19', '#0B2E24'], ['blueprint', 'Blueprint', '#6FA8FF', '#0B2A5B'], ['gold', 'Gold', '#E9C46A', '#14213D'], ['harbour', 'Harbour', '#4FB3BF', '#0F3D4C'], ['graphite', 'Graphite', '#9AA4B2', '#24272E'], ['plum', 'Plum', '#C58BD6', '#3B1F45'], ['copper', 'Copper', '#D88A5B', '#3D2418']];
+// [id, name, accent, brand, family]: futuristic schemes first, then the classic ones
+export const SCHEMES = [['hex', 'Hex', '#3EFD19', '#0B2E24', 'future'],
+  ['cyber', 'Cyber', '#00E5FF', '#04161F', 'future'],
+  ['ultraviolet', 'Ultraviolet', '#A66BFF', '#140A2E', 'future'],
+  ['synthwave', 'Synthwave', '#FF3DCB', '#22082B', 'future'],
+  ['terminal', 'Terminal', '#FFB000', '#161004', 'future'],
+  ['plasma', 'Plasma', '#FF5A1F', '#230A06', 'future'],
+  ['ion', 'Ion', '#3D8BFF', '#050B26', 'future'],
+  ['acid', 'Acid', '#D4FF1F', '#12160A', 'future'],
+  ['quantum', 'Quantum', '#1FFFC7', '#04201C', 'future'],
+  ['stealth', 'Stealth', '#E6E8EC', '#0A0A0C', 'future'],
+  ['blueprint', 'Blueprint', '#6FA8FF', '#0B2A5B', 'classic'],
+  ['gold', 'Gold', '#E9C46A', '#14213D', 'classic'],
+  ['harbour', 'Harbour', '#4FB3BF', '#0F3D4C', 'classic'],
+  ['graphite', 'Graphite', '#9AA4B2', '#24272E', 'classic'],
+  ['plum', 'Plum', '#C58BD6', '#3B1F45', 'classic'],
+  ['copper', 'Copper', '#D88A5B', '#3D2418', 'classic']];
 
 /** Fill in anything missing, so pages can read any setting without checks. */
 export function withDefaults(v = {}) {
@@ -64,7 +80,7 @@ export function BrandMark({ look, size = 30 }) {
   if (b.logo) return createElement('img', { src: b.logo, alt: '', style: { height: size, width: 'auto', maxWidth: size * 3, objectFit: 'contain', display: 'block' } });
   // the Hex mark: an open isometric square over two chevrons, deep to bright green
   return createElement('svg', { width: size, height: size, viewBox: '0 0 100 104', 'aria-hidden': 'true', style: { display: 'block', flex: 'none' } },
-    createElement('path', { d: 'M50 0 94 30 50 60 6 30zM50 12 23.6 30 50 48 76.4 30z', fill: '#0E5A43', fillRule: 'evenodd' }),
-    createElement('path', { d: 'M6 44 50 74 94 44 94 55 50 85 6 55z', fill: '#14B67F' }),
-    createElement('path', { d: 'M6 63 50 93 94 63 94 74 50 104 6 74z', fill: '#3EFD19' }));
+    createElement('path', { d: 'M50 0 94 30 50 60 6 30zM50 12 23.6 30 50 48 76.4 30z', fill: 'var(--mark-1, #0E5A43)', fillRule: 'evenodd' }),
+    createElement('path', { d: 'M6 44 50 74 94 44 94 55 50 85 6 55z', fill: 'var(--mark-2, #14B67F)' }),
+    createElement('path', { d: 'M6 63 50 93 94 63 94 74 50 104 6 74z', fill: 'var(--mark-3, #3EFD19)' }));
 }

@@ -18,7 +18,7 @@ const schema = z.object({
   brand: z.object({
     name: z.string().trim().min(1).max(40), tagline: z.string().trim().max(60),
     logo: z.string().max(400_000).regex(/^data:image\/(png|jpeg|svg\+xml|webp|gif);base64,[A-Za-z0-9+/=]+$/).nullable(),
-    scheme: z.enum(['hex', 'gold', 'harbour', 'graphite', 'plum', 'copper', 'blueprint', 'custom']), accent: hex.nullable(),
+    scheme: z.enum(['hex', 'cyber', 'ultraviolet', 'synthwave', 'terminal', 'plasma', 'ion', 'acid', 'quantum', 'stealth', 'gold', 'harbour', 'graphite', 'plum', 'copper', 'blueprint', 'custom']), accent: hex.nullable(),
     mode: z.enum(['system', 'light', 'dark']), density: z.enum(['comfortable', 'compact']),
   }).strict(),
   estate: z.object({

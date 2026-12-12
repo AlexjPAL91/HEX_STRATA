@@ -78,8 +78,9 @@ export function StrataLook({ page }) {
         </div>
         <div className="lk-field"><span>Colours</span>
           <div className="lk-swatches" role="radiogroup" aria-label="Colours">
-            {SCHEMES.map(([id, name, accent, brand]) => <button key={id} type="button" role="radio" aria-checked={b.scheme === id} onClick={() => set('brand', { scheme: id })}>
-              <span className="lk-sw"><i style={{ background: brand }} /><i style={{ background: accent }} /></span>{name}</button>)}
+            {SCHEMES.map(([id, name, accent, brand, fam], i) => [fam !== SCHEMES[i - 1]?.[4] && <span key={'g' + fam} className="lk-group">{fam === 'future' ? 'FUTURISTIC' : 'CLASSIC'}</span>,
+              <button key={id} type="button" role="radio" aria-checked={b.scheme === id} onClick={() => set('brand', { scheme: id })}>
+              <span className="lk-sw"><i style={{ background: brand }} /><i style={{ background: accent }} /></span>{name}</button>])}
             <span className={`lk-custom ${b.scheme === 'custom' ? 'on' : ''}`}>
               <button type="button" role="radio" aria-checked={b.scheme === 'custom'} onClick={() => set('brand', { scheme: 'custom', accent: b.accent || '#3D63DD' })}><span className="lk-sw"><i style={{ background: b.accent || '#3D63DD' }} /></span>Your colour</button>
               <input type="color" aria-label="Pick your colour" value={b.accent || '#3D63DD'} onChange={(e) => set('brand', { scheme: 'custom', accent: e.target.value.toUpperCase() })} />

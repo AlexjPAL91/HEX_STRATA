@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
+import { SCHEMES as LOOK_SCHEMES } from '../../look.js';
 import { api } from '../../api.js';
 import { useSession } from '../../App.jsx';
 import { Hero, Card, Tabs, Field, Notice, useLoad, Loading } from '../../components/ui.jsx';
 
-const SCHEMES = [['hex', 'Hex'], ['gold', 'Gold'], ['blueprint', 'Blueprint'], ['harbour', 'Harbour'], ['graphite', 'Graphite'], ['plum', 'Plum'], ['copper', 'Copper']];
+// the same schemes as Admin › Appearance
+const SCHEMES = LOOK_SCHEMES;
 
 export function Preferences({ page }) {
   const me = useSession();
-  const p = { mode: 'light', scheme: 'gold', density: 'comfortable', width: 'full', ...me.prefs };
+  const p = { mode: 'light', scheme: '', density: 'comfortable', width: 'full', ...me.prefs };
   const save = async (o) => { await api.put('/api/me/preferences', o); me.reload(); };
   const [pw, setPw] = useState({ current: '', password: '' }), [msg, setMsg] = useState(null);
   const change = async (e) => { e.preventDefault(); try { await api.post('/api/auth/change-password', pw); setPw({ current: '', password: '' }); setMsg({ ok: 'Password changed.' }); } catch (x) { setMsg({ err: x.message }); } };
@@ -15,7 +17,13 @@ export function Preferences({ page }) {
     <>
       <Hero eyebrow="Core · Preferences" title={page.title} sub={page.sub} />
       <Card title="Appearance"><Tabs label="Mode" value={p.mode} onChange={(v) => save({ mode: v })} items={[{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }, { id: 'contrast', name: 'High contrast' }, { id: 'system', name: 'Match my computer' }]} /></Card>
-      <Card title="Colour scheme"><Tabs label="Scheme" value={p.scheme} onChange={(v) => save({ scheme: v })} items={SCHEMES.map(([id, name]) => ({ id, name }))} /></Card>
+      <Card title="Colour scheme" sub="Just for you; everyone else keeps theirs">
+        <div className="lk-swatches" role="radiogroup" aria-label="Colour scheme">
+          <button type="button" role="radio" aria-checked={!p.scheme} onClick={() => save({ scheme: '' })}><span className="lk-sw"><i style={{ background: 'var(--brand)' }} /><i style={{ background: 'var(--accent)' }} /></span>Same as everyone</button>
+          {SCHEMES.map(([id, name, accent, brand, fam], i) => [fam !== SCHEMES[i - 1]?.[4] && <span key={'g' + fam} className="lk-group">{fam === 'future' ? 'FUTURISTIC' : 'CLASSIC'}</span>,
+            <button key={id} type="button" role="radio" aria-checked={p.scheme === id} onClick={() => save({ scheme: id })}><span className="lk-sw"><i style={{ background: brand }} /><i style={{ background: accent }} /></span>{name}</button>])}
+        </div>
+      </Card>
       <Card title="Layout">
         <Tabs label="Density" value={p.density} onChange={(v) => save({ density: v })} items={[{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]} />
         <Tabs label="Width" value={p.width} onChange={(v) => save({ width: v })} items={[{ id: 'full', name: 'Full width' }, { id: 'centered', name: 'Centred' }]} />

@@ -31,3 +31,25 @@ Also: **colour each database by** status, platform or where it runs; **backgroun
 Seven sections: estate map, figure tiles, needs attention, where things stand, open work by place, latest added, and a card for every page. Switch each on or off and move them up or down. **Figure tiles** as large cards or one slim strip; **charts** as bars or rings; **layout** in two columns (two short sections next to each other share a row) or one.
 
 Stored in the `app_settings` table under the key `look`; read by `GET /api/look` (open before sign-in so the sign-in page carries the brand), changed by `PUT /api/admin/look` and reset by `DELETE /api/admin/look` (admins only, logged in Activity).
+
+## Colour schemes
+Admin › Appearance sets the scheme for everyone. Each person can choose their own in Preferences, or pick "Same as everyone".
+
+**Futuristic** schemes have a near-black top bar and one neon accent, which also tints the Hex mark:
+
+| Scheme | Accent | Feel |
+|---|---|---|
+| Hex (default) | #3EFD19 neon green | The Hex logo's own greens |
+| Cyber | #00E5FF cyan | Cold and electric |
+| Ultraviolet | #A66BFF violet | Deep space |
+| Synthwave | #FF3DCB magenta | Retro-future night |
+| Terminal | #FFB000 amber | Amber CRT phosphor |
+| Plasma | #FF5A1F orange-red | Hot and urgent |
+| Ion | #3D8BFF electric blue | Calm control room |
+| Acid | #D4FF1F lime | Loud and sharp |
+| Quantum | #1FFFC7 mint | Clean lab |
+| Stealth | #E6E8EC white on black | Monochrome, no colour at all |
+
+**Classic** schemes: Blueprint, Gold, Harbour, Graphite, Plum and Copper.
+
+Text and link colours in every futuristic scheme were worked out to give at least 5:1 contrast on the light and dark backgrounds, and button text to give at least 4.5:1 on the accent. In dark mode, selected tabs and buttons fill with the accent. Alert colours (red, amber, green) are the same in every scheme, so a warning always looks like a warning. The schemes live in `web/src/styles.css` (`[data-scheme='…']`) and are listed in `SCHEMES` in `web/src/look.js`. The server accepts them in `server/src/modules/strata/look.js`.
