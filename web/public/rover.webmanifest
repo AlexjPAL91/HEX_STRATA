@@ -1,0 +1,3 @@
+{ "name": "Axis Rover", "short_name": "Rover", "start_url": "/rover", "scope": "/", "display": "standalone", "orientation": "portrait",
+  "background_color": "#11151C", "theme_color": "#11151C", "description": "Axis for plant floors, stores and warehouses: scan, update and work offline.",
+  "icons": [{ "src": "/rover-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }] }

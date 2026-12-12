@@ -1,0 +1,7 @@
+node_modules/
+web/dist/
+.env
+storage/
+*.log
+web/dist-demo/
+web/strata-demo.html

@@ -1,0 +1,188 @@
+// Strata's own-database pages: a map of every table and how they link, database health,
+// data checks and the jobs and changes that touch the data. Added to the generated Strata module.
+import { z } from 'zod';
+import { one, many } from '../../db.js';
+import { parse, forbidden, notFound } from '../../lib/errors.js';
+import { accessFor } from '../../lib/access.js';
+import { allDatasets, datasetById, moduleById, MODULES } from '../registry.js';
+import { catalog } from './catalog.js';
+import { estate, catalogFor, loadCatalog, isAxis, CATALOG_QUERIES } from './estate.js';
+import { logActivity } from '../../lib/activity.js';
+import { one as oneRow } from '../../db.js';
+import { lookRoutes } from './look.js';
+
+const ROLES = ['analyst', 'dba'];
+async function guard(req) {
+  if (req.user.is_admin) return;
+  const acc = await accessFor(req.user);
+  if (!acc.paldb) throw forbidden('Strata is off, or you haven’t been given access to it.');
+  if (!ROLES.includes(acc.paldb)) throw forbidden('The pages about Strata’s own database are for Strata analysts and DBAs.');
+}
+async function member(req) {
+  if (req.user.is_admin) return;
+  if (!(await accessFor(req.user)).paldb) throw forbidden('Strata is off, or you haven’t been given access to it.');
+}
+async function dba(req) {
+  if (req.user.is_admin) return;
+  if ((await accessFor(req.user)).paldb !== 'dba') throw forbidden('Loading a catalog needs the DBA role in Strata.');
+}
+const LINKY = ['users', 'import_jobs', 'files']; // links almost every table has; hidden on the map unless asked for
+
+/** Last write time from a table's own timestamp column, where it has one. */
+async function lastWrite(t) {
+  const col = ['updated_at', 'created_at', 'at', 'started', 'uploaded_at', 'added_at', 'applied_at', 'granted_at', 'decided_at'].find((c) => t.columns.some((x) => x.name === c && /timestamp/.test(x.type)));
+  if (!col || !t.rows) return null;
+  return (await one(`SELECT max("${col}") AS at FROM "${t.name}"`)).at;
+}
+let lwCache = { at: 0, map: {} };
+
+export async function health() {
+  const c = await catalog();
+  if (Date.now() - lwCache.at > 300e3) { const map = {}; for (const t of c.tables) map[t.name] = await lastWrite(t); lwCache = { at: Date.now(), map }; }
+  const srv = await one(`SELECT version() AS version, pg_database_size(current_database())::bigint AS size, pg_postmaster_start_time() AS started,
+    (SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database()) AS conns, current_setting('max_connections')::int AS max_conns,
+    (SELECT round(100.0 * sum(blks_hit) / nullif(sum(blks_hit) + sum(blks_read), 0), 2) FROM pg_stat_database WHERE datname = current_database()) AS cache_hit,
+    (SELECT coalesce(max(extract(epoch FROM now() - query_start)), 0)::int FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND pid <> pg_backend_pid()) AS longest,
+    (SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND now() - query_start > interval '5 seconds' AND pid <> pg_backend_pid()) AS slow`);
+  const mig = await one('SELECT id, applied_at FROM schema_migrations ORDER BY applied_at DESC, id DESC LIMIT 1');
+  const sizes = await many('SELECT day, size_bytes::bigint AS size, rows::bigint AS rows FROM strata_db_stats ORDER BY day DESC LIMIT 60');
+  const base = await many(`SELECT DISTINCT ON (tbl) tbl, day, inserts::bigint AS ins FROM strata_table_stats WHERE day <= current_date - 7 ORDER BY tbl, day DESC`);
+  const first = await many(`SELECT DISTINCT ON (tbl) tbl, day, inserts::bigint AS ins FROM strata_table_stats ORDER BY tbl, day`);
+  const b = Object.fromEntries(base.map((x) => [x.tbl, x])), f = Object.fromEntries(first.map((x) => [x.tbl, x]));
+  const tables = c.tables.map((t) => {
+    const ref = b[t.name] || f[t.name];
+    const added = ref && t.writes.ins >= Number(ref.ins) ? t.writes.ins - Number(ref.ins) : null;
+    const deadPct = t.live + t.dead ? Math.round((100 * t.dead) / (t.live + t.dead)) : 0;
+    const status = !t.pk.length ? 'no_key' : t.dead > 1000 && deadPct > 20 ? 'vacuum' : t.rows === 0 ? 'empty' : 'ok';
+    return { name: t.name, area: t.area, holds: t.page?.dataset || t.note, rows: t.rows, size: t.size, added, addedSince: ref ? ref.day : null, writes: t.writes.ins + t.writes.upd + t.writes.del,
+      lastWrite: lwCache.map[t.name] || null, deadPct, status, link: t.page?.link || null };
+  });
+  const days = sizes.length > 1 ? (new Date(sizes[0].day) - new Date(sizes[sizes.length - 1].day)) / 864e5 : 0;
+  const perWeek = days ? Math.round(((Number(sizes[0].size) - Number(sizes[sizes.length - 1].size)) / days) * 7) : null;
+  return {
+    at: c.at, server: { version: srv.version.split(' on ')[0], size: Number(srv.size), started: srv.started, conns: srv.conns, maxConns: srv.max_conns, cacheHit: srv.cache_hit === null ? null : Number(srv.cache_hit), longest: srv.longest, slow: srv.slow },
+    lastMigration: mig, growth: { perWeek, history: sizes.reverse().map((x) => ({ day: x.day, size: Number(x.size) })) },
+    totals: { tables: c.tables.length, rows: c.tables.reduce((n, t) => n + t.rows, 0), links: c.links.length, writes: tables.reduce((n, t) => n + t.writes, 0) },
+    areas: c.areas, tables,
+  };
+}
+
+/** Checks on the data itself, each with the rows behind it. */
+export async function checks() {
+  const c = await catalog();
+  const out = [];
+  const add = (id, title, area, severity, items, fix) => out.push({ id, title, area, severity, count: items.length, items: items.slice(0, 25), fix });
+  add('no-key', 'Tables without a primary key', 'Database', 'medium', c.tables.filter((t) => !t.pk.length).map((t) => ({ label: t.name, detail: `${t.rows} rows`, link: '/paldb/dbSchema?t=' + t.name })),
+    'Every table should have a primary key so rows can be told apart, edited and replicated.');
+  const dupes = [];
+  for (const ds of allDatasets().filter((d) => d.editable)) {
+    const k = ds.editable.columns[0];
+    for (const r of await many(`SELECT ${k} AS v, count(*)::int AS n FROM ${ds.editable.table} WHERE ${k} <> '' GROUP BY ${k} HAVING count(*) > 1 LIMIT 5`))
+      dupes.push({ label: `${r.v}`, detail: `${r.n} rows in ${moduleById(ds.area).name} › ${ds.name}`, link: Object.entries(moduleById(ds.area).pages).find(([, p]) => p.dataset === ds.id)?.[0] ? `/${ds.area}/${Object.entries(moduleById(ds.area).pages).find(([, p]) => p.dataset === ds.id)[0]}` : '' });
+  }
+  add('dupes', 'Record IDs used more than once', 'Records', 'high', dupes, 'Each record’s ID (its first column) should be unique. Merge or renumber the duplicates.');
+  const offFlow = [];
+  for (const w of await many('SELECT dataset, states FROM workflows WHERE enabled')) {
+    const ds = datasetById(w.dataset); if (!ds?.editable?.status) continue;
+    const names = w.states.map((s) => s.name);
+    for (const r of await many(`SELECT id, ${ds.editable.columns[0]} AS label, ${ds.editable.status} AS st FROM ${ds.editable.table} WHERE NOT (${ds.editable.status} = ANY($1)) LIMIT 25`, [names]))
+      offFlow.push({ label: r.label, detail: `“${r.st || 'blank'}” isn’t a status in the ${ds.name} workflow`, link: `/${ds.area}/${Object.entries(moduleById(ds.area).pages).find(([, p]) => p.dataset === ds.id)?.[0]}/${r.id}` });
+  }
+  add('workflow', 'Records in a status their workflow doesn’t have', 'Workflows', 'medium', offFlow, 'These were set before the workflow existed, or the status was renamed. Move each to a real status, or add the status to the workflow.');
+  add('imports', 'Imports that failed or had warnings, last 30 days', 'Imports', 'medium',
+    (await many(`SELECT j.id, j.file_name, j.status, j.created_at, u.name AS who FROM import_jobs j LEFT JOIN users u ON u.id = j.created_by WHERE j.status IN ('failed', 'imported_with_warnings') AND j.created_at > now() - interval '30 days' ORDER BY j.created_at DESC`).catch(() => []))
+      .map((j) => ({ label: j.file_name, detail: `${j.status === 'failed' ? 'Failed' : 'Imported with warnings'} · ${j.who || ''}`, link: '/admin/impHistory' })),
+    'Open each import to see the rows that were skipped or flagged, fix the file and import again.');
+  add('outbox', 'Emails not sent', 'Email', 'low',
+    (await many(`SELECT id, to_email, subject, status, error, created_at FROM outbox WHERE status <> 'sent' ORDER BY created_at DESC LIMIT 100`).catch(() => []))
+      .map((m) => ({ label: m.subject, detail: `${m.to_email} · ${m.status === 'logged' ? 'kept, no SMTP set up' : m.status}${m.error ? ' · ' + m.error : ''}`, link: '' })),
+    'Without SMTP settings, emails are kept here instead of sent. Add the SMTP settings, or pass the links on by hand.');
+  add('automations', 'Automation runs that failed, last 7 days', 'Automations', 'high',
+    (await many(`SELECT r.message, r.at, a.name FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE NOT r.ok AND r.at > now() - interval '7 days' ORDER BY r.at DESC`)).map((r) => ({ label: r.name, detail: r.message, link: '/admin/auto' })),
+    'Open the automation’s runs to see what failed; usually a person or field it points at no longer exists.');
+  add('jobs', 'Background jobs whose last run failed', 'Jobs', 'high',
+    (await many('SELECT name, result FROM jobs WHERE ok = false')).map((j) => ({ label: j.name, detail: j.result, link: '/paldb/dbJobs' })), 'See Jobs and change log for the error.');
+  add('invites', 'Invitations not accepted after 14 days', 'People', 'low',
+    (await many(`SELECT name, email, created_at FROM users WHERE status = 'invited' AND created_at < now() - interval '14 days' ORDER BY created_at`)).map((u) => ({ label: u.name, detail: u.email, link: '/admin/users' })),
+    'Resend the invitation from Admin › Users, or remove the account.');
+  add('vacuum', 'Tables with many dead rows', 'Database', 'low',
+    c.tables.filter((t) => t.dead > 1000 && t.dead / Math.max(1, t.live + t.dead) > 0.2).map((t) => ({ label: t.name, detail: `${t.dead.toLocaleString('en-US')} dead rows`, link: '/paldb/dbHealth' })),
+    'PostgreSQL normally cleans these up by itself (autovacuum). If they stay high, ask whoever runs the database host to run VACUUM.');
+  return out;
+}
+
+export async function jobsAndChanges(kind) {
+  const jobs = await many('SELECT * FROM jobs ORDER BY name');
+  const runs = await many(`SELECT * FROM (SELECT r.*, row_number() OVER (PARTITION BY job ORDER BY started DESC) AS n FROM job_runs r) x WHERE n <= 10 ORDER BY started DESC`);
+  const mig = (await many('SELECT id, applied_at FROM schema_migrations ORDER BY applied_at DESC, id DESC LIMIT 200')).map((m) => ({ at: m.applied_at, who: 'Strats', kind: 'structure', what: ((w) => `Database change: ${w.charAt(0).toUpperCase()}${w.slice(1)}`)(m.id.split('/')[1].replace(/\.sql$/, '').replace(/^\d+_/, '').replace(/_/g, ' ')), record: m.id, detail: 'Applied when Strata started' }));
+  const act = (await many(`SELECT a.at, coalesce(u.name, 'Strata') AS who, a.app, a.action, a.record FROM activity a LEFT JOIN users u ON u.id = a.user_id
+    WHERE a.app IN ('Workflows', 'Automations', 'Scorecards') OR a.action ILIKE ANY (ARRAY['%module%', '%access%', 'Imported%', 'Undid an import%', 'Set a baseline%', 'Created an admin%'])
+    ORDER BY a.at DESC LIMIT 300`)).map((a) => ({ at: a.at, who: a.who, kind: ['Workflows', 'Automations', 'Scorecards'].includes(a.app) ? 'rules' : /access|module/i.test(a.action) ? 'access' : 'data', what: a.action, record: a.record, detail: a.app }));
+  const log = [...mig, ...act].filter((x) => !kind || kind === 'all' || x.kind === kind).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
+  return { jobs: jobs.map((j) => ({ ...j, runs: Number(j.runs), failures: Number(j.failures), next: j.last_start ? new Date(new Date(j.last_start).getTime() + j.every_sec * 1000) : null, recent: runs.filter((r) => r.job === j.name) })), log };
+}
+
+async function routes(app) {
+  const pre = { preHandler: guard };
+  // any Strata role can see the estate and the catalogs of other databases; Strata’s own live database needs analyst or DBA
+  app.get('/api/strata/estate', { preHandler: member }, async () => estate());
+  app.get('/api/strata/catalog-queries', { preHandler: member }, async () => CATALOG_QUERIES);
+  app.get('/api/strata/map', { preHandler: member }, async (req) => {
+    const db = String(req.query?.db || '').trim();
+    if (!db || isAxis(db)) { await guard(req); const c = await catalog(); return { ...c, source: 'live', db: db || null, hiddenTargets: LINKY }; }
+    const row = await oneRow('SELECT id, database, platform, where_, status FROM str_dbestate WHERE database = $1', [db]);
+    if (!row) throw notFound('There’s no database by that name in Strata › Databases.');
+    const c = await catalogFor(db);
+    return { ...(c || { at: null, source: null, areas: [], tables: [], links: [] }), db, estate: { id: row.id, platform: row.platform, where: row.where_, status: row.status }, hiddenTargets: [] };
+  });
+  app.post('/api/strata/estate/catalog', { preHandler: dba }, async (req) => {
+    const b = parse(z.object({ database: z.string().min(1).max(200), text: z.string().max(4_500_000) }), req.body);
+    if (isAxis(b.database)) throw forbidden('Strata’s own database is read live; there’s nothing to load.');
+    if (!(await oneRow('SELECT 1 FROM str_dbestate WHERE database = $1', [b.database]))) throw notFound('Add the database under Strata › Databases first.');
+    const r = await loadCatalog(b.database, b.text, req.user.id);
+    await logActivity(req, 'Strata', `Loaded the table catalog for ${b.database}`, b.database, r);
+    return r;
+  });
+  app.delete('/api/strata/estate/catalog', { preHandler: dba }, async (req) => {
+    const name = String(req.query?.db || '');
+    await oneRow('DELETE FROM strata_catalogs WHERE database = $1 RETURNING 1', [name]);
+    await logActivity(req, 'Strata', `Removed the loaded table catalog for ${name}`, name);
+    return { ok: true };
+  });
+  app.get('/api/strata/health', pre, async () => health());
+  app.get('/api/strata/checks', pre, async () => checks());
+  app.get('/api/strata/jobs', pre, async (req) => jobsAndChanges(parse(z.object({ kind: z.enum(['all', 'structure', 'rules', 'access', 'data']).default('all') }), req.query).kind));
+  app.get('/api/strata/tables/:name/sample', pre, async (req) => {
+    const c = await catalog(), t = c.tables.find((x) => x.name === req.params.name);
+    if (!t) throw notFound();
+    // a peek at the first rows, with secrets and personal data columns masked
+    const hide = /password|secret|token|hash|ciphertext|data$|code_verifier|nonce|body$/i;
+    const cols = t.columns.map((x) => x.name);
+    const rows = await many(`SELECT ${cols.map((x) => `"${x}"`).join(', ')} FROM "${t.name}" LIMIT 20`);
+    return { columns: cols, masked: cols.filter((x) => hide.test(x)), rows: rows.map((r) => Object.fromEntries(cols.map((x) => [x, hide.test(x) ? (r[x] === null ? null : '•••') : r[x] instanceof Buffer ? `(${r[x].length} bytes)` : r[x]]))) };
+  });
+}
+
+/** Add the database pages to the Strata module. */
+export function extendStrata(m) {
+  if (!m) return;
+  m.pages = { ...m.pages,
+    [m.landing]: { ...m.pages[m.landing], component: 'StrataBedrock' },
+    dbHealth: { title: ['How the database', 'is doing'], sub: 'Strata’s own database right now: size, connections, every table with its rows, growth and last write.', component: 'StrataHealth' },
+    dbSchema: { title: ['How the tables', 'fit together'], sub: 'Every table in a database, grouped by the area or schema that owns it, with its keys and the tables it links to. Drag to move around; select a table for its columns and links.', component: 'StrataMap' },
+    dbChecks: { title: ['Data', 'checks'], sub: 'Problems in the data itself: duplicate IDs, records outside their workflow, failed imports, unsent email and failed jobs.', component: 'StrataChecks' },
+    dbJobs: { title: ['Jobs and', 'change log'], sub: 'Every job Strata runs in the background, and every change to the database’s structure, rules and access.', component: 'StrataJobs' },
+  };
+  const nav = m.nav.map(([g, items]) => [g, items.filter(([id]) => id !== 'dbSchema')]).filter(([, items]) => items.length);
+  nav.splice(1, 0, ['THIS APP’S DATABASE', [['dbHealth', 'Database health'], ['dbSchema', 'Table map'], ['dbChecks', 'Data checks'], ['dbJobs', 'Jobs and change log']]]);
+  nav.push(['YOU', [['notifications', 'Notifications'], ['prefs', 'Preferences']]]);
+  m.nav = nav;
+  m.pages.notifications = { title: ['Your', 'notifications'], sub: 'Alerts and updates from Strata.', component: 'Notifications' };
+  m.pages.prefs = { title: ['Your', 'preferences'], sub: 'Light or dark, colours and layout, just for you.', component: 'Preferences' };
+  // on its own, Strata is the main area rather than an add-on module
+  Object.assign(m, { kind: 'area', order: 1, name: 'Strata' });
+  const prev = m.routes;
+  m.routes = async (app) => { if (prev) await prev(app); await routes(app); await lookRoutes(app); };
+  return m;
+}
+export { MODULES };

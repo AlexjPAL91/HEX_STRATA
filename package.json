@@ -1,0 +1,16 @@
+{
+  "name": "strata",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Strata: a map of every database in the estate, its pipelines, backups, data quality and table maps, with its own sign-in and admin",
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "dev": "npm run dev --workspace server & npm run dev --workspace web",
+    "build": "npm run build --workspace web",
+    "migrate": "npm run migrate --workspace server",
+    "seed": "npm run seed --workspace server",
+    "start": "npm start --workspace server",
+    "test": "npm test --workspace server"
+  },
+  "engines": { "node": ">=20" }
+}

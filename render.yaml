@@ -1,0 +1,61 @@
+# Render Blueprint for Strata (free plan), set up the same way as Axis.
+# Render → New → Blueprint → pick this repository. Fill in the values marked sync: false when asked.
+services:
+  - type: web
+    name: strata
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Neon connection string, e.g. postgres://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # Your own sign-in. The account is created the first time Strata starts. 12+ characters, letters with numbers or symbols.
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_NAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # true loads the sample estate (ten databases, pipelines, backups, sample people) on the first start only. Use false for a clean start.
+      - key: LOAD_DEMO_DATA
+        value: "true"
+      # Files are kept in the database, because Render's free disk is wiped on every deploy
+      - key: STORAGE_DRIVER
+        value: database
+      - key: MAX_UPLOAD_MB
+        value: "25"
+      - key: TZ_DEFAULT
+        value: America/New_York
+      # Image options: OCR for scans and photos is on; LibreOffice (older Office formats) is too big for the free plan
+      - key: OCR
+        value: "1"
+      - key: OFFICE
+        value: "0"
+      # Optional email for invites and scheduled reports. Leave empty to keep messages in the outbox.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      # Sign in with Microsoft (docs/MICROSOFT-SIGN-IN.md). Leave empty to use passwords only.
+      - key: MS_TENANT_ID
+        sync: false
+      - key: MS_CLIENT_ID
+        sync: false
+      - key: MS_CLIENT_SECRET
+        sync: false
+      - key: MS_ALLOWED_DOMAINS
+        sync: false
+      - key: MS_GROUP_MAP
+        value: "{}"
+      # PUBLIC_URL is filled from Render's own address automatically.

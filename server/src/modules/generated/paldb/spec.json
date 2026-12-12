@@ -1,0 +1,738 @@
+{
+ "id": "paldb",
+ "name": "Strata",
+ "code": "STR",
+ "kind": "module",
+ "landing": "db",
+ "hero": [
+  [
+   "What’s in it,",
+   "what changed"
+  ],
+  "Every database across the company, from Oracle E-Business Suite and SAP to the data warehouse, with its health, backups, pipelines and data quality in one place."
+ ],
+ "description": "Enterprise data and database management: the database estate (Oracle, SAP, SQL Server, Snowflake and more), pipelines between systems, backups and recovery, data quality, master data, sensitive-data access, and a SQL workspace that runs in the browser.",
+ "roles": [
+  {
+   "id": "viewer",
+   "name": "Viewer"
+  },
+  {
+   "id": "analyst",
+   "name": "Analyst"
+  },
+  {
+   "id": "dba",
+   "name": "DBA"
+  }
+ ],
+ "everyone": null,
+ "writeRoles": [
+  "analyst",
+  "dba"
+ ],
+ "nav": [
+  [
+   "ESTATE",
+   [
+    [
+     "db",
+     "Bedrock"
+    ],
+    [
+     "dbMap",
+     "Mapper"
+    ],
+    [
+     "dbEstate",
+     "Databases"
+    ],
+    [
+     "dbPipes",
+     "Pipelines"
+    ],
+    [
+     "dbBackups",
+     "Backups and recovery"
+    ]
+   ]
+  ],
+  [
+   "WORKSPACE",
+   [
+    [
+     "dbSql",
+     "SQL editor"
+    ],
+    [
+     "dbSaved",
+     "Saved queries"
+    ],
+    [
+     "dbTables",
+     "Tables"
+    ],
+    [
+     "dbSchema",
+     "Schema map"
+    ]
+   ]
+  ],
+  [
+   "GOVERNANCE",
+   [
+    [
+     "dbQuality",
+     "Data quality"
+    ],
+    [
+     "dbMaster",
+     "Master data"
+    ],
+    [
+     "dbAccess",
+     "Access and masking"
+    ],
+    [
+     "dbAudit",
+     "Data activity"
+    ]
+   ]
+  ]
+ ],
+ "pages": [
+  {
+   "id": "dbEstate",
+   "name": "Databases",
+   "title": [
+    "The database",
+    "estate"
+   ],
+   "sub": "Every production database, what runs on it, how big it is and whether it’s healthy and supported.",
+   "table": "str_dbestate",
+   "dataset": "str_dbestate",
+   "columns": [
+    {
+     "key": "database",
+     "label": "Database"
+    },
+    {
+     "key": "platform",
+     "label": "Platform"
+    },
+    {
+     "key": "runs",
+     "label": "Runs"
+    },
+    {
+     "key": "size",
+     "label": "Size"
+    },
+    {
+     "key": "where_",
+     "label": "Where"
+    },
+    {
+     "key": "status",
+     "label": "Status"
+    }
+   ],
+   "status": "status",
+   "rows": [
+    [
+     "MES Monterrey",
+     "SQL Server 2016",
+     "Plant manufacturing execution",
+     "380 GB",
+     "On premises, Monterrey",
+     "Unsupported"
+    ],
+    [
+     "EBSPRD",
+     "Oracle Database 19c (19.21)",
+     "Oracle E-Business Suite: GL, AP, AR, inventory",
+     "4.8 TB",
+     "On premises + Data Guard standby",
+     "Patch due"
+    ],
+    [
+     "S4P",
+     "SAP HANA 2.0 SPS07",
+     "SAP S/4HANA for the European plants",
+     "2.1 TB",
+     "Azure",
+     "Watch"
+    ],
+    [
+     "PAL_DW",
+     "Snowflake",
+     "Data warehouse and reporting",
+     "12.6 TB",
+     "Snowflake on AWS",
+     "Healthy"
+    ],
+    [
+     "Oracle Fusion ERP",
+     "Oracle Cloud (SaaS)",
+     "Procurement and supplier portal",
+     "—",
+     "Oracle Cloud",
+     "Vendor managed"
+    ],
+    [
+     "TRSDB",
+     "SQL Server 2019",
+     "Treasury: bank statements, payments, loans",
+     "140 GB",
+     "On premises",
+     "Healthy"
+    ],
+    [
+     "Axis app",
+     "PostgreSQL 15",
+     "Axis and Timeline",
+     "220 GB",
+     "Azure",
+     "Healthy"
+    ],
+    [
+     "IoT telemetry",
+     "MongoDB Atlas 7",
+     "Plant sensor data",
+     "3.4 TB",
+     "MongoDB Atlas",
+     "Healthy"
+    ],
+    [
+     "psa_core",
+     "Strata workspace",
+     "Axis sample workspace (runs in the browser)",
+     "8 tables",
+     "This browser",
+     "Healthy"
+    ],
+    [
+     "Strata app",
+     "PostgreSQL 16",
+     "This app: Strata itself",
+     "0.2 GB",
+     "Neon on AWS",
+     "Healthy"
+    ]
+   ]
+  },
+  {
+   "id": "dbPipes",
+   "name": "Pipelines",
+   "title": [
+    "Data",
+    "pipelines"
+   ],
+   "sub": "Replication, change data capture and nightly loads between systems, with lag and the last run.",
+   "table": "str_dbpipes",
+   "dataset": "str_dbpipes",
+   "columns": [
+    {
+     "key": "pipeline",
+     "label": "Pipeline"
+    },
+    {
+     "key": "how",
+     "label": "How"
+    },
+    {
+     "key": "schedule",
+     "label": "Schedule"
+    },
+    {
+     "key": "last_run",
+     "label": "Last run"
+    },
+    {
+     "key": "lag",
+     "label": "Lag"
+    },
+    {
+     "key": "status",
+     "label": "Status"
+    }
+   ],
+   "status": "status",
+   "rows": [
+    [
+     "Nexus ↔ EBS customer master",
+     "Two-way sync, API",
+     "Every 15 min",
+     "2:00 PM · 3 records conflicted",
+     "—",
+     "Failed"
+    ],
+    [
+     "MES Monterrey → PAL_DW",
+     "Nightly batch",
+     "2:00 AM",
+     "2:00 AM · source timed out",
+     "—",
+     "Failed"
+    ],
+    [
+     "Bank statements → TRSDB",
+     "BAI2 and MT940 files by SFTP",
+     "6:00 AM",
+     "6:10 AM · 12 of 13 files",
+     "—",
+     "Partial"
+    ],
+    [
+     "S4P → PAL_DW",
+     "SAP SLT replication",
+     "Continuous",
+     "Running",
+     "18 min",
+     "Lagging"
+    ],
+    [
+     "EBSPRD → PAL_DW",
+     "Oracle GoldenGate CDC",
+     "Continuous",
+     "Running",
+     "2 min",
+     "Running"
+    ],
+    [
+     "Workday → HR mart",
+     "Nightly batch, RaaS report",
+     "1:30 AM",
+     "2:10 AM · 2,931 workers",
+     "—",
+     "Succeeded"
+    ],
+    [
+     "Axis app → psa_core",
+     "Hourly snapshot",
+     "Hourly",
+     "2:00 PM · 8 tables",
+     "—",
+     "Succeeded"
+    ]
+   ]
+  },
+  {
+   "id": "dbBackups",
+   "name": "Backups and recovery",
+   "title": [
+    "Backups and",
+    "recovery"
+   ],
+   "sub": "Recovery point and recovery time targets for each database, and when a restore was last proven.",
+   "table": "str_dbbackups",
+   "dataset": "str_dbbackups",
+   "columns": [
+    {
+     "key": "database",
+     "label": "Database"
+    },
+    {
+     "key": "backup_method",
+     "label": "Backup method"
+    },
+    {
+     "key": "last_backup",
+     "label": "Last backup"
+    },
+    {
+     "key": "rpo_target_actual",
+     "label": "RPO target / actual"
+    },
+    {
+     "key": "rto_target",
+     "label": "RTO target"
+    },
+    {
+     "key": "last_restore_test",
+     "label": "Last restore test"
+    },
+    {
+     "key": "status",
+     "label": "Status"
+    }
+   ],
+   "status": "status",
+   "rows": [
+    [
+     "MES Monterrey",
+     "SQL Server native to disk",
+     "2 days ago · failing since Nov 15",
+     "24 h / 62 h",
+     "8 h",
+     "Never",
+     "Backups failing"
+    ],
+    [
+     "S4P",
+     "HANA backint to Azure Blob",
+     "Today 1:00 AM",
+     "15 min / 10 min",
+     "4 h",
+     "Mar 3 · over 6 months",
+     "Overdue"
+    ],
+    [
+     "EBSPRD",
+     "RMAN + Data Guard",
+     "Logs every 15 min",
+     "15 min / 9 min",
+     "4 h",
+     "Oct 12 · 3 h 40 m",
+     "Proven "
+    ],
+    [
+     "PAL_DW",
+     "Snowflake Time Travel + failover",
+     "Continuous",
+     "1 h / 0",
+     "2 h",
+     "Sep 28 · 25 min",
+     "Proven "
+    ],
+    [
+     "TRSDB",
+     "SQL Server to Azure, log shipping",
+     "Logs every 15 min",
+     "15 min / 12 min",
+     "4 h",
+     "Nov 2 · 1 h 10 m",
+     "Proven "
+    ],
+    [
+     "Axis app",
+     "Azure point-in-time restore",
+     "Continuous",
+     "5 min / 5 min",
+     "1 h",
+     "Oct 30 · 20 min",
+     "Proven "
+    ],
+    [
+     "IoT telemetry",
+     "Atlas continuous backup",
+     "Continuous",
+     "1 h / 0",
+     "8 h",
+     "Aug 19 · 2 h",
+     "Proven "
+    ],
+    [
+     "Oracle Fusion ERP",
+     "Vendor managed",
+     "Oracle Cloud",
+     "Contractual",
+     "Contractual",
+     "Vendor report, Oct",
+     "Vendor managed"
+    ],
+    [
+     "psa_core",
+     "Lives in this browser",
+     "Reset any time",
+     "—",
+     "—",
+     "—",
+     "Healthy"
+    ],
+    [
+     "Strata app",
+     "Neon point-in-time restore",
+     "Continuous",
+     "1 h / 0",
+     "1 h",
+     "Not tested yet",
+     "Watch"
+    ]
+   ]
+  },
+  {
+   "id": "dbQuality",
+   "name": "Data quality",
+   "title": [
+    "Data",
+    "quality"
+   ],
+   "sub": "Rules that check the data is complete, consistent and current, run every night across the estate.",
+   "table": "str_dbquality",
+   "dataset": "str_dbquality",
+   "columns": [
+    {
+     "key": "rule",
+     "label": "Rule"
+    },
+    {
+     "key": "where_",
+     "label": "Where"
+    },
+    {
+     "key": "checks",
+     "label": "Checks"
+    },
+    {
+     "key": "pass_rate",
+     "label": "Pass rate"
+    },
+    {
+     "key": "status",
+     "label": "Status"
+    }
+   ],
+   "status": "status",
+   "rows": [
+    [
+     "Supplier bank details verified before first payment",
+     "TRSDB",
+     "148 suppliers",
+     "99.3% · Harlow Steel unverified",
+     "Failing "
+    ],
+    [
+     "One customer record per company",
+     "Nexus + EBSPRD",
+     "2,310 customers",
+     "99.8% · 4 likely duplicates",
+     "Failing "
+    ],
+    [
+     "Open purchase orders not past due",
+     "EBSPRD",
+     "1,906 POs",
+     "98.0% · 38 past due",
+     "Failing "
+    ],
+    [
+     "Invoices matched to a purchase order",
+     "EBSPRD",
+     "12,480 invoices",
+     "97.7%",
+     "Warning"
+    ],
+    [
+     "Exchange rates loaded daily",
+     "PAL_DW",
+     "22 currencies",
+     "100%",
+     "Passing"
+    ],
+    [
+     "Every employee has a plant",
+     "HR mart",
+     "2,931 workers",
+     "100%",
+     "Passing"
+    ],
+    [
+     "Customer tax ID present",
+     "EBSPRD",
+     "2,310 customers",
+     "99.9%",
+     "Passing"
+    ],
+    [
+     "Materials have a unit of measure",
+     "S4P",
+     "64,210 materials",
+     "100%",
+     "Passing"
+    ],
+    [
+     "Sensor readings in range",
+     "IoT telemetry",
+     "41 M readings",
+     "99.98%",
+     "Passing"
+    ],
+    [
+     "Time entries tied to a task",
+     "psa_core",
+     "14 entries",
+     "100%",
+     "Passing"
+    ]
+   ]
+  },
+  {
+   "id": "dbAccess",
+   "name": "Access and masking",
+   "title": [
+    "Access and",
+    "masking"
+   ],
+   "sub": "Who can read sensitive columns, which columns are masked, and who holds database admin rights.",
+   "table": "str_dbaccess",
+   "dataset": "str_dbaccess",
+   "columns": [
+    {
+     "key": "what",
+     "label": "What"
+    },
+    {
+     "key": "where_",
+     "label": "Where"
+    },
+    {
+     "key": "who_can_see_it",
+     "label": "Who can see it"
+    },
+    {
+     "key": "last_reviewed",
+     "label": "Last reviewed"
+    },
+    {
+     "key": "status",
+     "label": "Status"
+    }
+   ],
+   "status": "status",
+   "rows": [
+    [
+     "Bank account numbers",
+     "TRSDB.supplier_banks",
+     "Treasury (4 people)",
+     "Oct 1",
+     "Masked"
+    ],
+    [
+     "Employee home address and salary",
+     "HR mart, Workday",
+     "HR partners (3 people)",
+     "Sep 15",
+     "Restricted "
+    ],
+    [
+     "Employee email",
+     "psa_core.employees, HR mart",
+     "Everyone with Axis access",
+     "Oct 1",
+     "Open "
+    ],
+    [
+     "Customer tax IDs",
+     "EBSPRD.hz_parties",
+     "Finance (6 people)",
+     "Oct 1",
+     "Masked"
+    ],
+    [
+     "DBA on S4P",
+     "SAP HANA",
+     "3 people, including 1 contractor",
+     "Granted Nov 14",
+     "Flagged"
+    ],
+    [
+     "DBA on EBSPRD",
+     "Oracle 19c",
+     "2 people",
+     "Aug 20",
+     "Restricted "
+    ],
+    [
+     "SYSADMIN on TRSDB",
+     "SQL Server",
+     "2 people",
+     "Aug 20",
+     "Restricted "
+    ],
+    [
+     "ACCOUNTADMIN on PAL_DW",
+     "Snowflake",
+     "2 people",
+     "Sep 5",
+     "Restricted "
+    ]
+   ]
+  },
+  {
+   "id": "dbAudit",
+   "name": "Data activity",
+   "title": [
+    "Data",
+    "activity"
+   ],
+   "sub": "Schema changes, big exports, privilege grants and patches across every database.",
+   "table": "str_dbaudit",
+   "dataset": "str_dbaudit",
+   "columns": [
+    {
+     "key": "when_",
+     "label": "When"
+    },
+    {
+     "key": "database",
+     "label": "Database"
+    },
+    {
+     "key": "who",
+     "label": "Who"
+    },
+    {
+     "key": "what_happened",
+     "label": "What happened"
+    },
+    {
+     "key": "kind",
+     "label": "Kind"
+    }
+   ],
+   "status": "kind",
+   "rows": [
+    [
+     "Today 1:12 PM",
+     "HR mart",
+     "hannah.brooks",
+     "Exported 48,120 rows from workers to CSV",
+     "Export"
+    ],
+    [
+     "Nov 14, 4:05 PM",
+     "S4P",
+     "basis_admin",
+     "Granted DBA to contractor account EXT_KOVAC",
+     "Grant"
+    ],
+    [
+     "Nov 14, 11:30 AM",
+     "EBSPRD standby",
+     "oracle",
+     "Applied patch 19.21 to the Data Guard standby",
+     "Patch"
+    ],
+    [
+     "Nov 13, 9:02 PM",
+     "PAL_DW",
+     "etl_svc",
+     "Dropped table STAGING.TMP_GL_LOAD",
+     "Change"
+    ],
+    [
+     "Nov 13, 3:40 PM",
+     "TRSDB",
+     "priya.raman",
+     "Added column verified_on to supplier_banks",
+     "Change"
+    ],
+    [
+     "Nov 12, 10:15 AM",
+     "psa_core",
+     "alex.jackson",
+     "Created table invoices",
+     "Change"
+    ],
+    [
+     "Nov 11, 6:00 PM",
+     "IoT telemetry",
+     "atlas",
+     "Resized cluster from M40 to M50",
+     "Change"
+    ]
+   ]
+  }
+ ]
+}

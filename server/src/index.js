@@ -1,0 +1,42 @@
+import { buildApp } from './app.js';
+import { config } from './config.js';
+import { migrate } from './migrate.js';
+import { tick } from './reporting/index.js';
+import { tickAutomations } from './core/automations.js';
+import { pool } from './db.js';
+import { registerJob, runJob, purgeJobRuns } from './core/jobs.js';
+import { snapshotStats } from './modules/strata/catalog.js';
+import { bootstrap } from './bootstrap.js';
+
+const app = await buildApp();
+await migrate((m) => app.log.info(m));
+await bootstrap(app.log);
+await app.listen({ port: config.port, host: config.host });
+
+let timer = null;
+if (config.schedulerEnabled) {
+  const every = config.schedulerIntervalSec;
+  await registerJob('Report scheduler', 'Runs scheduled reports and sends them to people, groups and areas', `Every ${every} s`, every);
+  await registerJob('Automation date checks', 'Fires date-based automations, once per record per day', `Every ${every} s`, every);
+  await registerJob('Database statistics', 'Records every table’s rows, writes and size for Strata’s growth figures', 'Daily, first check after midnight', 86400);
+  await registerJob('Job history clean-up', 'Removes job history older than 30 days', 'Daily', 86400);
+  let lastDay = null;
+  const daily = async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    if (day === lastDay) return;
+    lastDay = day;
+    await runJob('Database statistics', snapshotStats);
+    await runJob('Job history clean-up', purgeJobRuns);
+  };
+  const beat = async () => {
+    await runJob('Report scheduler', async () => { const r = await tick(app.log); return Array.isArray(r) ? r.length : r; });
+    await runJob('Automation date checks', tickAutomations);
+    await daily();
+  };
+  timer = setInterval(() => beat().catch((e) => app.log.error({ err: e }, 'scheduler failed')), every * 1000);
+  beat().catch((e) => app.log.error({ err: e }, 'scheduler failed'));
+  app.log.info(`report scheduler checks every ${every}s`);
+}
+const stop = async () => { clearInterval(timer); await app.close(); await pool.end(); process.exit(0); };
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
