@@ -230,3 +230,22 @@ test('the command palette lists what the person may see', async () => {
   assert.deepEqual(r2.teams.map((t) => t.name), ['Pal team']);
   await db.q('DELETE FROM mon_teams WHERE group_id = $1', [g.id]);
 });
+
+// ======================================================================= the Inteli-Board's items to check
+test('items to check on one database gather alerts, expiry dates, data, jobs and security, most serious first', async () => {
+  const t = await mk('intel-db');
+  const rule = await db.one("SELECT id FROM mon_rules WHERE metric = 'up' LIMIT 1");
+  await db.q("INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity) VALUES ($1, $2, 'intel-db is down', 'up', 'critical')", [rule.id, t.id]);
+  await db.q("INSERT INTO mon_expiries (kind, name, target_id, expires_at) VALUES ('tls', 'TLS certificate', $1, now() + interval '20 days')", [t.id]);
+  await db.q("INSERT INTO mon_security (target_id, severity, kind, title) VALUES ($1, 'warning', 'failed_logins', '40 failed sign-ins for app'), ($1, 'warning', 'failed_logins', '41 failed sign-ins for app')", [t.id]);
+  const r = await diego.call('GET', `/api/monitor/targets/${t.id}/intel`);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const I = r.json;
+  assert.equal(I.items[0].sev, 'critical'); assert.equal(I.items[0].area, 'Alert');
+  assert.ok(I.items.some((x) => x.area === 'Expiry' && x.sev === 'warning' && /expires in 20 days/.test(x.title)));
+  const sec = I.items.filter((x) => x.area === 'Security' && /failed sign-ins/.test(x.title));
+  assert.equal(sec.length, 1, 'signals that differ only in numbers are one item'); assert.match(sec[0].detail, /1 more like it/);
+  assert.equal(I.counts.critical, 1); assert.ok(I.counts.warning >= 2);
+  assert.equal((await diego.call('GET', '/api/monitor/targets/999999/intel')).status, 404);
+  await db.q('DELETE FROM mon_targets WHERE id = $1', [t.id]);
+});

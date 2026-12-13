@@ -17,7 +17,7 @@ function useWidth() {
 }
 
 /** A honeycomb: one hexagon per database, coloured by health, with its load inside and a ring as wide as its load. */
-export function HexGrid({ targets }) {
+export function HexGrid({ targets, peek = null }) {
   const [ref, W] = useWidth();
   const nav = useNavigate();
   const R = 76, w = Math.sqrt(3) * R + 8, h = 1.5 * R + 7;
@@ -35,7 +35,7 @@ export function HexGrid({ targets }) {
           const go = () => nav(`/hex/monDb/${t.id}`);
           return (
             <g key={t.id} transform={`translate(${x},${y})`} className="hx-honey-cell" tabIndex={0} role="link" aria-label={`${t.name}: ${ST[t.status]}${load != null ? `, load ${load.toFixed(1)}` : ''}`}
-              onClick={go} onKeyDown={(e) => e.key === 'Enter' && go()}>
+              onClick={go} onKeyDown={(e) => e.key === 'Enter' && go()} {...(peek ? peek(t) : {})}>
               {(t.status === 'critical' || t.status === 'down') && <polygon points={hexPts(R - 2)} className="hx-topo-pulse" />}
               <polygon points={hexPts(R - 4)} className={`hx-topo-db st-${t.status}`} />
               <polygon points={hexPts(R - 13)} className="hx-honey-ring" style={{ strokeWidth: 2 + ring * 9 }} />
@@ -52,7 +52,7 @@ export function HexGrid({ targets }) {
 }
 
 /** Databases × key readings; cells darken the further they are from that database's normal, in the direction that's bad. */
-export function FleetHeatmap() {
+export function FleetHeatmap({ targets = null, peek = null }) {
   const [F, reload] = useLoad(() => api.get('/api/monitor/fleet'));
   useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, [reload]);
   if (!F) return <Loading />;
@@ -62,7 +62,7 @@ export function FleetHeatmap() {
       <div className="table-wrap"><table className="data hx-fleet">
         <thead><tr><th>Database</th>{F.columns.map((c) => <th key={c.metric} className="num">{c.name}<div className="muted" style={{ fontSize: 10.5, textTransform: 'none', letterSpacing: 0 }}>{c.bad === 'up' ? 'high is bad' : 'low is bad'}</div></th>)}</tr></thead>
         <tbody>{F.rows.map((r) => (
-          <tr key={r.id}><td><Link className="link" to={`/hex/monDb/${r.id}`}><strong>{r.name}</strong></Link>{r.down && <span className="pill bad" style={{ marginLeft: 6 }}>Down</span>}{r.paused && <span className="pill neutral" style={{ marginLeft: 6 }}>Paused</span>}</td>
+          <tr key={r.id}><td><Link className="link" to={`/hex/monDb/${r.id}`} {...((t) => (peek && t ? peek(t) : {}))(targets?.find((x) => x.id === r.id))}><strong>{r.name}</strong></Link>{r.down && <span className="pill bad" style={{ marginLeft: 6 }}>Down</span>}{r.paused && <span className="pill neutral" style={{ marginLeft: 6 }}>Paused</span>}</td>
             {r.cells.map((c) => <td key={c.metric} className={`num hx-fcell s${shade(c)} ${c.incident ? `inc-${c.incident}` : ''}`}
               title={c.v === null ? 'No reading' : `${c.text}${c.normal ? ` · normal now ${c.normal.text}` : ' · normal not learned yet'}${c.incident ? ` · ${c.incident} alert open` : ''}`}>
               {c.v === null ? <span className="muted">—</span> : c.text}{c.incident && <span className="hx-fcell-mark" aria-label={`${c.incident} alert open`}>!</span>}</td>)}</tr>))}</tbody>

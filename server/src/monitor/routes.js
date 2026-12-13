@@ -27,7 +27,7 @@ const member = need(null);
 const analyst = need(['analyst', 'dba'], 'Sessions, locks and query text are for Hex analysts and DBAs.');
 const dba = need(['dba'], 'This needs the DBA role in Hex.');
 
-const RANGES = { '1h': [3600, 60], '6h': [6 * 3600, 300], '24h': [86400, 900], '7d': [7 * 86400, 3600], '14d': [14 * 86400, 7200], '30d': [30 * 86400, 6 * 3600], '90d': [90 * 86400, 12 * 3600], '1y': [365 * 86400, 3 * 86400] };
+const RANGES = { '1h': [3600, 60], '3h': [3 * 3600, 180], '6h': [6 * 3600, 300], '24h': [86400, 900], '7d': [7 * 86400, 3600], '14d': [14 * 86400, 7200], '30d': [30 * 86400, 6 * 3600], '90d': [90 * 86400, 12 * 3600], '1y': [365 * 86400, 3 * 86400] };
 // ranges longer than the raw readings are kept read the hourly roll-ups
 const LONG = new Set(['30d', '90d', '1y']);
 const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 'cache_hit_pct', 'db_size_bytes', 'replication_lag_sec', 'active_sessions', 'blocked_sessions', 'longest_query_sec'];
@@ -359,6 +359,7 @@ export default async function monitorRoutes(app) {
   await (await import('./ops-routes.js')).default(app, { member, analyst, dba });
   await (await import('./oncall.js')).default(app, { member, analyst, dba });
   await (await import('./reliability.js')).default(app, { member, analyst, dba });
+  await (await import('./intel.js')).default(app, { member, analyst, dba });
   await (await import('./estate.js')).default(app, { member, analyst, dba });
   await (await import('./govern.js')).default(app, { member, analyst, dba });
   await (await import('./spaces.js')).default(app, { member, analyst, dba });

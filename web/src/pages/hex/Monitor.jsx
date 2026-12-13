@@ -11,6 +11,7 @@ import { LogsTab } from './Agents.jsx';
 import { RunbookPanel, FixButton } from './Automate.jsx';
 import { MaintenanceBanner } from './Maintenance.jsx';
 import { SloStrip } from './Slo.jsx';
+import { usePeek, PeekPanel } from './Peek.jsx';
 import { askDex, DexText } from '../../dex.jsx';
 
 export const STATUS = { ok: ['good', 'Up'], warning: ['warn', 'Alert open'], critical: ['bad', 'Critical alert'], down: ['bad', 'Down'], paused: ['neutral', 'Paused'], unknown: ['neutral', 'Waiting for first check'] };
@@ -33,6 +34,7 @@ export function MonitorHome({ page }) {
   const [o, reload, err] = useLoad(() => api.get('/api/monitor/overview'));
   const [view, setViewRaw] = useState(() => { try { return localStorage.getItem('hex.monitorView') || 'cards'; } catch { return 'cards'; } });
   const setView = (v) => { setViewRaw(v); try { localStorage.setItem('hex.monitorView', v); } catch { /* private mode */ } };
+  const peek = usePeek();
   useEvery(30, reload);
   if (err) return ERR(err);
   if (!o || !meta) return <Loading />;
@@ -52,8 +54,10 @@ export function MonitorHome({ page }) {
           <Tile icon="clock" tone="warn" label="Warnings" value={o.incidents.filter((i) => i.severity === 'warning').length} sub={((n) => `on ${n} ${n === 1 ? 'database' : 'databases'}`)(new Set(o.incidents.filter((i) => i.severity === 'warning').map((i) => i.target.id)).size)} to="/hex/incidents" />
         </div>
         <Card title="Databases" end={<Tabs label="View" value={view} onChange={setView} items={[{ id: 'cards', name: 'Cards' }, { id: 'hex', name: 'Hexagons' }, { id: 'heat', name: 'Heatmap' }]} />}>
-          {view === 'cards' ? <div className="hx-cards">{o.targets.map((d) => <TargetCard key={d.id} d={d} meta={meta} />)}</div>
-            : view === 'hex' ? <HexGrid targets={o.targets} /> : <FleetHeatmap />}
+          {view === 'cards' ? <div className="hx-cards">{o.targets.map((d) => <TargetCard key={d.id} d={d} meta={meta} peek={peek.bind(d)} />)}</div>
+            : view === 'hex' ? <HexGrid targets={o.targets} peek={peek.bind} /> : <FleetHeatmap targets={o.targets} peek={peek.bind} />}
+          <p className="muted hx-peek-hint">Rest the pointer on a database for a closer look; click it for its Inteli-Board.</p>
+          <PeekPanel state={peek.state} panel={peek.panel} meta={meta} />
         </Card>
         <ProblemsCard />
         <div className="grid2">
@@ -88,12 +92,12 @@ function Tile({ icon, tone = '', label, value, sub, to }) {
   return to ? <Link className="mh-tile" to={to}>{body}</Link> : <div className="mh-tile">{body}</div>;
 }
 
-function TargetCard({ d, meta }) {
+function TargetCard({ d, meta, peek }) {
   const L = d.latest;
   const kv = [['Response', fmtM(meta, 'response_ms', L.response_ms)], ['Connections', L.connections_pct === null ? '—' : `${fmtM(meta, 'connections_pct', L.connections_pct)}`],
     ['Transactions', fmtM(meta, 'tps', L.tps)], ['Cache hits', fmtM(meta, 'cache_hit_pct', L.cache_hit_pct)]];
   return (
-    <Link className={`hx-card st-${d.status}`} to={`/hex/monDb/${d.id}`}>
+    <Link className={`hx-card st-${d.status}`} to={`/hex/monDb/${d.id}`} {...peek}>
       <span className="hx-card-top"><span className={`hx-led ${d.status}`} aria-hidden="true" /><strong>{d.name}</strong>{d.sample && <span className="pill neutral" title="Simulated sample data">Sample</span>}<Pill m={STATUS} k={d.status} /></span>
       <span className="muted hx-card-sub">{meta.engines.find((e) => e.id === d.engine)?.name}{d.estate?.where ? ` · ${d.estate.where}` : d.host ? ` · ${d.host}` : ''}</span>
       {d.status === 'down' ? <span className="hx-err">{d.lastError || 'Not reachable'}</span> : <span className="hx-kv">{kv.map(([k, v]) => <span key={k}><span className="muted">{k}</span><strong>{v}</strong></span>)}</span>}
@@ -175,7 +179,10 @@ export function MonitorDatabase() {
   const { search } = useLocation();
   useEffect(() => { const t = new URLSearchParams(search).get('tab'); if (t) setTab(t); }, [search, rowId]);
   const [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  const [intel, reloadIntel] = useLoad(() => api.get(`/api/monitor/targets/${rowId}/intel`), [rowId]);
+  const [sevFilter, setSevFilter] = useState(null);
   useEvery(Math.max(30, d?.target.interval || 60), reload);
+  useEvery(60, reloadIntel);
   if (!rowId) return <Navigate to="/hex/monitor" replace />;
   if (err) return ERR(err);
   if (!d || !meta) return <Loading />;
@@ -186,7 +193,7 @@ export function MonitorDatabase() {
     { id: 'backups', name: 'Backups and replication' }, ...(deep && T.agentId ? [{ id: 'logs', name: 'Logs' }] : []), { id: 'alerts', name: 'Alerts', count: live.length || undefined }];
   return (
     <>
-      <Hero eyebrow={`Hex · ${meta.engines.find((e) => e.id === T.engine)?.name || T.engine}${d.estate ? ` · ${d.estate.where}` : ''}`} title={[T.name, '']} sub={d.estate?.runs || (T.host ? `${T.host}${T.port ? ':' + T.port : ''} / ${T.dbname}` : '')}>
+      <Hero eyebrow={`Hex · Inteli-Board · ${meta.engines.find((e) => e.id === T.engine)?.name || T.engine}${d.estate ? ` · ${d.estate.where}` : ''}`} title={[T.name, '']} sub={d.estate?.runs || (T.host ? `${T.host}${T.port ? ':' + T.port : ''} / ${T.dbname}` : '')}>
         {dba && <button className="btn" onClick={check} disabled={busy}><Icon name="refresh" size={16} />{busy ? 'Checking…' : 'Check now'}</button>}
         {deep && <Link className="btn" to={`/hex/tuning?db=${T.id}`}><Icon name="wrench" size={16} />Tuning</Link>}
         {d.estate && <Link className="btn" to={`/hex/dbEstate/${d.estate.id}`}>Estate record</Link>}
@@ -199,11 +206,12 @@ export function MonitorDatabase() {
         {T.status === 'down' && <span className="hx-err">{T.lastError}{T.lastOk ? ` · last reached ${ago(T.lastOk)}` : ''}</span>}
         {live.length > 0 && <span style={{ marginLeft: 'auto' }}>{live.slice(0, 3).map((i) => <Link key={i.id} to={`/hex/incidents/${i.id}`} className={`pill ${SEV[i.severity][0]}`} style={{ marginLeft: 6 }}>{i.title.replace(` on ${T.name}`, '')}</Link>)}</span>}
       </div>
+      {intel && <IntelStrip intel={intel} pick={(k) => { setSevFilter(k); setTab('overview'); setTimeout(() => document.getElementById('items-to-check')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }} />}
       <MaintenanceBanner targetId={T.id} />
       <SloStrip targetId={T.id} />
       {msg && <Notice kind={msg[0]}>{msg[1]}</Notice>}
       <Tabs label="Sections" value={tab} onChange={setTab} items={tabs} />
-      {tab === 'overview' && <Overview d={d} meta={meta} />}
+      {tab === 'overview' && <>{intel && <ItemsToCheck intel={intel} sev={sevFilter} setSev={setSevFilter} />}<Overview d={d} meta={meta} /></>}
       {tab === 'queries' && <Queries id={T.id} />}
       {tab === 'sessions' && <Sessions id={T.id} />}
       {tab === 'backups' && <Backups id={T.id} d={d} meta={meta} />}
@@ -809,5 +817,39 @@ function TargetForm({ start, meta, onDone, onCancel }) {
         <span className="muted" style={{ fontSize: 12 }}>The login can read statistics only: it can’t see table data, change anything or end sessions. {viaAgent ? 'Allow the agent’s machine through the database firewall.' : 'Allow Hex’s address through the database firewall.'}</span>
       </Card>
     </div>
+  );
+}
+
+/* ---------- Inteli-Board: what there is to check on this database, from everywhere Hex looks ---------- */
+const SEVS = [['critical', 'Critical', 'alert'], ['warning', 'Warning', 'clock'], ['info', 'Information', 'spark']];
+function IntelStrip({ intel, pick }) {
+  return (
+    <div className="ib-strip">
+      {SEVS.map(([k, n, icon]) => <button key={k} type="button" className={`ib-count ${k} ${intel.counts[k] ? '' : 'zero'}`} onClick={() => pick(k)} aria-label={`${intel.counts[k]} ${n.toLowerCase()} items: show them`}>
+        <Icon name={icon} size={18} /><span>{n}</span><b>{intel.counts[k]}</b></button>)}
+      <div className="ib-who">
+        {intel.team && <span><Icon name="users" size={14} />Owned by <b>{intel.team}</b></span>}
+        {intel.onCall && <span><Icon name="user" size={14} />On call: <b>{intel.onCall.name}</b> <span className="muted">({intel.onCall.schedule})</span></span>}
+        {intel.slo && <span><Icon name="target" size={14} />SLO <b>{{ healthy: 'healthy', at_risk: 'at risk', exhausted: 'missed', no_data: 'no data yet' }[intel.slo.status]}</b> <span className="muted">({intel.slo.tier})</span></span>}
+      </div>
+    </div>
+  );
+}
+function ItemsToCheck({ intel, sev, setSev }) {
+  const [all, setAll] = useState(false);
+  const list = intel.items.filter((x) => !sev || x.sev === sev);
+  const shown = all ? list : list.slice(0, 8);
+  const areas = [...new Set(list.map((x) => x.area))];
+  return (
+    <Card id="items-to-check" title="Items to check" sub={intel.items.length ? `${intel.items.length} in all, most serious first: ${areas.slice(0, 6).join(', ').toLowerCase()}${areas.length > 6 ? '…' : ''}` : 'Nothing needs attention: no open alerts, nothing expiring, data on time, jobs and checks passing.'}
+      end={<Tabs label="Severity" value={sev || 'all'} onChange={(v) => setSev(v === 'all' ? null : v)} items={[{ id: 'all', name: 'All', count: intel.items.length }, ...SEVS.map(([k, n]) => ({ id: k, name: n, count: intel.counts[k] }))]} />}>
+      {list.length > 0 && <ul className="ib-list">{shown.map((x, i) => (
+        <li key={i} className={x.sev}>
+          <span className="ib-sev" aria-label={x.sev}><Icon name={SEVS.find((s) => s[0] === x.sev)[2]} size={15} /></span>
+          <span className="ib-area">{x.area}</span>
+          <span className="ib-main">{x.link ? <Link className="link" to={x.link}>{x.title}</Link> : x.title}{x.detail && <span className="muted">{/^Open since |^Starts /.test(x.detail) ? x.detail.replace(/(\d{4}-\d\d-\d\dT[\d:.]+Z)/, (m) => dateTime(m)) : x.detail}</span>}</span>
+        </li>))}</ul>}
+      {list.length > 8 && <button className="btn small" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}
+    </Card>
   );
 }

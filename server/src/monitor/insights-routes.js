@@ -274,24 +274,9 @@ export async function visualRoutes(app, { member, analyst, dba }) {
   });
 
   app.get('/api/monitor/targets/:id/capacity', { preHandler: member }, async (req) => {
-    const t = await one('SELECT id, options FROM mon_targets WHERE id = $1', [id(req)]);
-    if (!t) throw notFound();
-    const days = await many(`SELECT date_trunc('day', at) AS d, max(value) AS v FROM mon_points WHERE target_id = $1 AND metric = 'db_size_bytes' AND at > now() - interval '30 days' GROUP BY 1 ORDER BY 1`, [t.id]);
-    const latest = await one(`SELECT at, value FROM mon_points WHERE target_id = $1 AND metric = 'db_size_bytes' ORDER BY at DESC LIMIT 1`, [t.id]);
-    const limitGb = Number(t.options?.storageLimitGb) || null, limit = limitGb ? limitGb * 1024 ** 3 : null;
-    let perDay = null;
-    if (days.length >= 2) { // least-squares slope over the daily sizes
-      const xs = days.map((d) => new Date(d.d).getTime() / 86400e3), ys = days.map((d) => d.v), n = xs.length;
-      const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
-      const den = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
-      perDay = den ? xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / den : 0;
-    }
-    const now = latest?.value ?? null;
-    const daysToFull = limit && now !== null && perDay > 0 ? Math.max(0, (limit - now) / perDay) : null;
-    const horizon = Math.min(180, Math.max(30, daysToFull ? Math.ceil(daysToFull * 1.15) : 90));
-    const projection = now !== null && perDay !== null ? [[new Date(latest.at), now], [new Date(new Date(latest.at).getTime() + horizon * 86400e3), now + perDay * horizon]] : [];
-    return { history: days.map((d) => [d.d, d.v]), now, at: latest?.at || null, perDay, limit, limitGb, usedPct: limit && now !== null ? (100 * now) / limit : null,
-      daysToFull, fullOn: daysToFull !== null ? new Date(Date.now() + daysToFull * 86400e3) : null, in30: now !== null && perDay !== null ? now + perDay * 30 : null, in90: now !== null && perDay !== null ? now + perDay * 90 : null, projection };
+    const r = await capacityFor(id(req));
+    if (!r) throw notFound();
+    return r;
   });
 
   app.get('/api/monitor/incidents/calendar', { preHandler: member }, async (req) => {
@@ -320,4 +305,26 @@ export async function visualRoutes(app, { member, analyst, dba }) {
     if (!e) throw notFound();
     return { ok: true };
   });
+}
+
+/** Storage now, its growth per day (a least-squares line over 30 days of daily sizes) and when it reaches its limit. */
+export async function capacityFor(targetId) {
+  const t = await one('SELECT id, options FROM mon_targets WHERE id = $1', [targetId]);
+  if (!t) return null;
+    const days = await many(`SELECT date_trunc('day', at) AS d, max(value) AS v FROM mon_points WHERE target_id = $1 AND metric = 'db_size_bytes' AND at > now() - interval '30 days' GROUP BY 1 ORDER BY 1`, [t.id]);
+    const latest = await one(`SELECT at, value FROM mon_points WHERE target_id = $1 AND metric = 'db_size_bytes' ORDER BY at DESC LIMIT 1`, [t.id]);
+    const limitGb = Number(t.options?.storageLimitGb) || null, limit = limitGb ? limitGb * 1024 ** 3 : null;
+    let perDay = null;
+    if (days.length >= 2) { // least-squares slope over the daily sizes
+      const xs = days.map((d) => new Date(d.d).getTime() / 86400e3), ys = days.map((d) => d.v), n = xs.length;
+      const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+      const den = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+      perDay = den ? xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / den : 0;
+    }
+    const now = latest?.value ?? null;
+    const daysToFull = limit && now !== null && perDay > 0 ? Math.max(0, (limit - now) / perDay) : null;
+    const horizon = Math.min(180, Math.max(30, daysToFull ? Math.ceil(daysToFull * 1.15) : 90));
+    const projection = now !== null && perDay !== null ? [[new Date(latest.at), now], [new Date(new Date(latest.at).getTime() + horizon * 86400e3), now + perDay * horizon]] : [];
+    return { history: days.map((d) => [d.d, d.v]), now, at: latest?.at || null, perDay, limit, limitGb, usedPct: limit && now !== null ? (100 * now) / limit : null,
+      daysToFull, fullOn: daysToFull !== null ? new Date(Date.now() + daysToFull * 86400e3) : null, in30: now !== null && perDay !== null ? now + perDay * 30 : null, in90: now !== null && perDay !== null ? now + perDay * 90 : null, projection };
 }

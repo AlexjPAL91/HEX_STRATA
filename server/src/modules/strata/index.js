@@ -242,7 +242,7 @@ export function extendStrata(m) {
   // monitoring: live status of every monitored database, its numbers and details, incidents and alert rules
   Object.assign(m.pages, {
     monitor: { title: ['Live', 'monitoring'], sub: 'Every database Hex watches, checked on its own interval: up or down, how busy, how fast, and anything that’s crossed an alert rule.', component: 'MonitorHome' },
-    monDb: { title: ['Database', 'monitor'], sub: '', component: 'MonitorDatabase' },
+    monDb: { title: ['Inteli-Board', ''], sub: '', component: 'MonitorDatabase' },
     problems: { title: ['Problems and', 'their causes'], sub: 'Incidents on one database that open close together are one problem. Hex names the likely root cause: the incident nothing else in the problem can explain.', component: 'MonitorProblems' },
     topology: { title: ['Live', 'topology'], sub: 'The applications connected to each monitored database, the databases themselves coloured by live health, their replicas and the pipelines between them. Select anything to see what it’s connected to.', component: 'MonitorTopology' },
     incidents: { title: ['Incidents', 'and alerts'], sub: 'Each time a database crosses an alert rule for long enough, an incident opens. It closes by itself when things are back to normal, or a DBA resolves it.', component: 'MonitorIncidents' },
