@@ -84,7 +84,7 @@ export function occurrences(w, from, to, max = 400) {
     }
     if (until && s > until) break;
     if (s >= to) break;
-    if (s < first) continue;
+    if (s.getTime() < Math.floor(first.getTime() / 60e3) * 60e3) continue; // repeats are worked out to the minute
     push(s);
   }
   return out;
@@ -107,8 +107,13 @@ export async function activeFor(t, at = new Date()) {
   const ws = await many(approvedSql, [[t.id], t.estate_id ? [t.estate_id] : []]);
   const out = [];
   for (const w of ws) for (const o of occurrences(w, new Date(at.getTime() - (w.minutes + w.grace_min) * 60e3 - DAY), new Date(at.getTime() + 60e3)))
-    if (o.start <= at && at < new Date(o.end.getTime() + w.grace_min * 60e3)) out.push({ w, run: o, inGrace: at >= o.end });
+    if (o.start <= at && at < new Date(o.end.getTime() + w.grace_min * 60e3) && !(await skipped(w, o))) out.push({ w, run: o, inGrace: at >= o.end });
   return out;
+}
+/** A run of an approved window that falls in a blocking freeze doesn't happen, unless the window is an emergency. */
+export async function skipped(w, o) {
+  if (w.emergency) return false;
+  return (await clashesFor(w, [o])).some((c) => c.freeze.mode === 'block');
 }
 /**
  * What to do with an alert on a database during maintenance: null when no window covers it.
@@ -166,6 +171,7 @@ export async function maintTick(now = new Date()) {
   let started = 0, ended = 0;
   for (const w of ws) {
     for (const o of occurrences(w, new Date(now.getTime() - 3 * DAY), new Date(now.getTime() + 60e3))) {
+      if (await skipped(w, o)) continue;
       const run = await one('INSERT INTO mon_maint_runs (maint_id, starts_at, ends_at) VALUES ($1, $2, $3) ON CONFLICT (maint_id, starts_at) DO UPDATE SET ends_at = $3 RETURNING *', [w.id, o.start, o.end]);
       const targets = await many('SELECT * FROM mon_targets WHERE id = ANY($1) OR ($2::int[] <> \'{}\' AND estate_id = ANY($2))', [w.target_ids, w.estate_ids]);
       if (o.start <= now && !run.started_at) {
@@ -192,7 +198,8 @@ export async function maintTick(now = new Date()) {
         const outcome = !targets.length ? 'Finished (no monitored databases to check)' : ok ? `Came back healthy: ${targets.length === 1 ? targets[0].name : `all ${targets.length} databases`} up with no open alerts`
           : `${[down.length ? `${down.map((t) => t.name).join(', ')} still down` : '', open.length ? `${open.length} ${open.length === 1 ? 'alert' : 'alerts'} still open` : ''].filter(Boolean).join('; ')} after the window`;
         await q('UPDATE mon_maint_runs SET released_at = $3, outcome = $4, outcome_ok = $5 WHERE maint_id = $1 AND starts_at = $2', [w.id, o.start, now, outcome, ok]);
-        for (const t of targets) await q("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, $2, 'maintenance', $3, $4, 'hex')", [t.id, o.end, `Maintenance ended: ${w.title}`, outcome]);
+        for (const t of targets) await q("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, $2, $3, $4, $5, 'hex')",
+          [t.id, o.end, w.kind === 'release' ? 'deploy' : 'maintenance', w.kind === 'release' ? `Released: ${w.title}` : `Maintenance ended: ${w.title}`, outcome]);
         ended++;
       }
     }
@@ -203,7 +210,7 @@ export async function maintTick(now = new Date()) {
 /* ---------- routes ---------- */
 const rule = z.object({ severity: z.enum(['any', 'critical', 'warning', 'info']), area: z.enum(['any', ...Object.keys(AREAS)]), action: z.enum(Object.keys(ACTIONS)) });
 const body = z.object({
-  title: z.string().trim().min(3).max(200), kind: z.enum(['patch', 'upgrade', 'config', 'index', 'backup', 'restore_test', 'hardware', 'other']).default('patch'),
+  title: z.string().trim().min(3).max(200), kind: z.enum(['patch', 'upgrade', 'config', 'index', 'backup', 'restore_test', 'hardware', 'release', 'other']).default('patch'),
   details: z.string().max(4000).default(''), targetIds: z.array(z.coerce.number().int()).max(200).default([]), estateIds: z.array(z.coerce.number().int()).max(200).default([]),
   startsAt: z.coerce.date(), minutes: z.coerce.number().int().min(5).max(10080), tz: z.string().max(64).default(config.timezone),
   repeat: z.object({ freq: z.enum(['none', 'daily', 'weekly', 'monthly_nth', 'monthly_day']).default('none'), every: z.coerce.number().int().min(1).max(12).default(1),
@@ -227,6 +234,10 @@ export async function shapeWindow(w, from, to, now = new Date()) {
   const lastRun = [...occurrences(w, new Date(now.getTime() - 120 * DAY), now)].filter((o) => o.end <= now).pop() || null;
   const phase = ['rejected', 'cancelled'].includes(w.status) ? w.status : current ? (w.status === 'approved' ? 'in_progress' : 'not_approved_now') : nextRun ? (w.status === 'approved' ? 'upcoming' : 'waiting') : 'finished';
   const clashes = await clashesFor(w, nextRun ? [nextRun, ...runs.filter((r) => r.start > nextRun.start)].slice(0, 60) : runs.slice(0, 60));
+  const blockedAt = new Set(w.emergency ? [] : clashes.filter((c) => c.freeze.mode === 'block').map((c) => c.start.getTime()));
+  // the next run that will actually happen: runs in a blocking freeze are skipped
+  let next = nextRun;
+  if (next && blockedAt.has(next.start.getTime())) next = occurrences(w, next.end, new Date(now.getTime() + 400 * DAY), 60).find((o) => !blockedAt.has(o.start.getTime()) && o.start > nextRun.start) || null;
   const log = await many(`SELECT action, count(*)::int AS n FROM mon_maint_log WHERE maint_id = $1 AND run_start = $2 GROUP BY action`, [w.id, (current || lastRun)?.start || new Date(0)]);
   return {
     id: w.id, title: w.title, kind: w.kind, details: w.details, targetIds: w.target_ids, estateIds: w.estate_ids, targets: w.targets || [], estate: w.estate || [],
@@ -234,8 +245,8 @@ export async function shapeWindow(w, from, to, now = new Date()) {
     owner: w.owner_id ? { id: w.owner_id, name: w.owner } : null, requestedBy: w.requested_by ? { id: w.requested_by, name: w.requester } : null,
     decidedBy: w.decided_by ? { id: w.decided_by, name: w.decider } : null, decidedAt: w.decided_at, decisionNote: w.decision_note,
     status: w.status, phase, emergency: w.emergency, emergencyReason: w.emergency_reason, alerts: w.alerts, rules: rulesOf(w.alerts).map((r) => ({ ...r, text: describeRule(r) })), graceMin: w.grace_min,
-    runs: runs.map((r) => ({ start: r.start, end: r.end, blocked: clashes.some((c) => c.start.getTime() === r.start.getTime() && c.freeze.mode === 'block') && !w.emergency })),
-    next: nextRun, current, last: lastRun ? { ...lastRun, ...(() => { const r = recent.find((x) => new Date(x.starts_at).getTime() === lastRun.start.getTime()); return r ? { outcome: r.outcome, ok: r.outcome_ok } : {}; })() } : null,
+    runs: runs.map((r) => ({ start: r.start, end: r.end, blocked: blockedAt.has(r.start.getTime()) })), skippedRuns: blockedAt.size,
+    next, current, last: lastRun ? { ...lastRun, ...(() => { const r = recent.find((x) => new Date(x.starts_at).getTime() === lastRun.start.getTime()); return r ? { outcome: r.outcome, ok: r.outcome_ok } : {}; })() } : null,
     clashes: clashes.slice(0, 20), held: Object.fromEntries(log.map((x) => [x.action, x.n])), createdAt: w.created_at,
   };
 }
@@ -254,7 +265,11 @@ export default async function maintenanceRoutes(app, { member, dba }) {
     const freezes = (await many('SELECT f.*, u.name AS who FROM mon_freezes f LEFT JOIN users u ON u.id = f.created_by WHERE f.ends_at > $1 AND f.starts_at < $2 ORDER BY f.starts_at', [new Date(Math.min(from, now)), new Date(Math.max(to, now.getTime() + 120 * DAY))]))
       .map((f) => ({ id: f.id, name: f.name, starts: f.starts_at, ends: f.ends_at, scope: f.scope, region: f.region, mode: f.mode, source: f.source, why: f.why, key: f.key, who: f.who }));
     const R = await regions();
-    return { items, freezes, holidays: holidaysBetween(R.regions, from, to), regions: R.regions, allRegions: Object.entries(REGIONS).map(([k, v]) => ({ id: k, name: v.name, tz: v.tz })),
+    // releases and pushes as they happened: deploy events, and upgrades Hex noticed
+    const releases = (await many(`SELECT e.*, t.name AS target, u.name AS who FROM mon_events e LEFT JOIN mon_targets t ON t.id = e.target_id LEFT JOIN users u ON u.id = e.created_by
+      WHERE e.at >= $1 AND e.at <= $2 AND (e.kind = 'deploy' OR (e.kind = 'restart' AND e.title ~* 'upgrad|version')) ORDER BY e.at DESC LIMIT 400`, [from, to]))
+      .map((e) => ({ id: e.id, at: e.at, title: e.title, detail: e.detail, kind: e.kind, source: e.source, who: e.who, target: e.target_id ? { id: e.target_id, name: e.target } : null }));
+    return { items, freezes, releases, holidays: holidaysBetween(R.regions, from, to), regions: R.regions, allRegions: Object.entries(REGIONS).map(([k, v]) => ({ id: k, name: v.name, tz: v.tz })),
       from, to, tz: config.timezone, areas: Object.fromEntries(Object.entries(AREAS).map(([k, v]) => [k, v.name])), actions: ACTIONS, modes: MODES, recommended: RECOMMENDED.map((r) => ({ ...r, text: describeRule(r) })),
       role: req.hexRole, me: req.user.id };
   });
@@ -394,6 +409,23 @@ export default async function maintenanceRoutes(app, { member, dba }) {
     const next = ws.map((w) => ({ w, o: occurrences(w, now, new Date(now.getTime() + 60 * DAY), 1)[0] })).filter((x) => x.o).sort((a, b) => a.o.start - b.o.start)[0];
     return { active: act.map((a) => ({ id: a.w.id, title: a.w.title, start: a.run.start, end: a.run.end, inGrace: a.inGrace, graceMin: a.w.grace_min, mode: a.w.alerts?.mode || 'expected' })),
       next: next ? { id: next.w.id, title: next.w.title, start: next.o.start, end: next.o.end, status: next.w.status } : null };
+  });
+}
+/**
+ * Build pipelines report a push as it happens: POST /api/hooks/deploy with Authorization: Bearer <DEPLOY_WEBHOOK_SECRET>
+ * and { database: 'orders-prod' (a monitored database's name), title: 'orders-api v4.13', detail?, at? }.
+ */
+export async function deployHook(app) {
+  app.post('/api/hooks/deploy', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const secret = process.env.DEPLOY_WEBHOOK_SECRET || '';
+    const got = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const { timingSafeEqual } = await import('node:crypto');
+    if (!secret || got.length !== secret.length || !timingSafeEqual(Buffer.from(got), Buffer.from(secret))) { reply.status(401); return { error: 'Set DEPLOY_WEBHOOK_SECRET on the server and send it as a bearer token.' }; }
+    const b = parse(z.object({ database: z.string().trim().min(1).max(200), title: z.string().trim().min(1).max(200), detail: z.string().max(2000).default(''), at: z.coerce.date().optional() }), req.body);
+    const t = await one('SELECT id FROM mon_targets WHERE lower(name) = lower($1)', [b.database]);
+    if (!t) throw notFound(`Hex doesn’t monitor a database called “${b.database}”.`);
+    const e = await one("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, coalesce($2, now()), 'deploy', $3, $4, 'pipeline') RETURNING id", [t.id, b.at || null, b.title, b.detail]);
+    return { id: e.id };
   });
 }
 const isTz = (tz) => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };

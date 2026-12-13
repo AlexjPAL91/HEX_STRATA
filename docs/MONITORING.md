@@ -87,6 +87,12 @@ Planned work on the databases, as **cards** (running now, waiting for approval, 
 
 The **safety net:** any incident still open when the window and its grace period end is sent as usual, and the run gets an outcome (*Came back healthy*, or what was still down or open). Alerts on databases outside the window aren't affected. When two windows overlap on a database, the one that tells more people wins. Every decision is logged on the window (*What the workflow decided*), incidents opened during a window say so on their timeline, and each start and end is a maintenance marker on the database's charts.
 
+**Colours.** Red is hard maintenance (the database is down), yellow is minor maintenance (slower, read-only or no impact), and blue is releases and pushes. A window of kind *Release or push* is blue; when it finishes, Hex records it as a deployment.
+
+**Releases and pushes as they happen** show on the calendar (blue, with an arrow) and under *Pushed in the last three weeks*. They come from deploy events: build pipelines calling `POST /api/hooks/deploy` with `Authorization: Bearer <DEPLOY_WEBHOOK_SECRET>` and `{ "database": "orders-prod", "title": "orders-api v4.13", "detail": "…" }`, finished release windows, events added by hand on a chart, and version upgrades Hex notices after a restart. The webhook is off until `DEPLOY_WEBHOOK_SECRET` is set (the Render blueprint makes one).
+
+A run of a repeating window that falls in a blocking freeze is **skipped**: struck through on the calendar, not started, and its alert workflow doesn't apply. Its card shows the next run that will happen. A one-off window in a blocking freeze can't be approved unless it's an emergency.
+
 **Freezes.** A freeze either **blocks** (a window that falls in it can't be approved unless it's marked an emergency, with a reason) or **warns**. It covers every database, or one region's databases; a database without a region (set under Monitored databases) is covered by every regional freeze. Hex **recommends** freezes for the regions you choose (United States, Canada, Mexico, United Kingdom, Germany, France, India):
 - each public holiday, from 6 PM local time on the working day before it (and any weekend it joins) to 8 AM on the next working day, because fewer people are around if a change goes wrong;
 - year-end, from the third Friday of December to the second working day of January (blocks);

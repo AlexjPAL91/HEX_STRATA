@@ -52,6 +52,8 @@ export async function buildApp({ logger = { level: config.logLevel } } = {}) {
   // Hex agents authenticate with their own token, not a person's session
   await app.register(agentApi);
   await app.register(chatRoutes);
+  // build pipelines report pushes with a shared secret (DEPLOY_WEBHOOK_SECRET)
+  await app.register((await import('./monitor/maintenance.js')).deployHook);
 
   // everything else under /api needs a signed-in person and the request header
   await app.register(async (api) => {

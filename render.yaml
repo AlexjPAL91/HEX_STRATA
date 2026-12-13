@@ -22,6 +22,9 @@ services:
         sync: false
       - key: TEAMS_WEBHOOK_SECRET
         sync: false
+      # Build pipelines report releases to the maintenance calendar (POST /api/hooks/deploy)
+      - key: DEPLOY_WEBHOOK_SECRET
+        generateValue: true
       # Neon connection string, e.g. postgres://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require
       - key: DATABASE_URL
         sync: false

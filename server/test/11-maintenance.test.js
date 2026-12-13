@@ -149,3 +149,28 @@ test('Dex answers what’s planned', async () => {
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.match(JSON.stringify(r.json), /Running now|Coming up|Nothing planned/);
 });
+
+test('a repeating window skips the runs that fall in a blocking freeze', async () => {
+  const { skipped, occurrences: occ } = await import('../src/monitor/maintenance.js');
+  const start = new Date(Date.now() + 30 * DAY);
+  const f = await db.one("INSERT INTO mon_freezes (name, starts_at, ends_at, scope, mode) VALUES ('Skip test', $1, $2, 'all', 'block') RETURNING id", [new Date(start.getTime() + 6 * DAY), new Date(start.getTime() + 8 * DAY)]);
+  const w = { id: 0, starts_at: start, minutes: 60, tz: 'America/New_York', repeat: { freq: 'weekly' }, target_ids: [T.id], estate_ids: [], emergency: false };
+  const runs = occ(w, start, new Date(start.getTime() + 22 * DAY));
+  const flags = []; for (const o of runs) flags.push(await skipped(w, o));
+  assert.deepEqual(flags, [false, true, false, false], 'the second week falls in the freeze');
+  assert.equal(await skipped({ ...w, emergency: true }, runs[1]), false, 'an emergency still runs');
+  await db.q('DELETE FROM mon_freezes WHERE id = $1', [f.id]);
+});
+
+test('build pipelines report pushes with the shared secret', async () => {
+  const send = (auth, body) => app.inject({ method: 'POST', url: '/api/hooks/deploy', headers: auth ? { authorization: `Bearer ${auth}` } : {}, payload: body });
+  delete process.env.DEPLOY_WEBHOOK_SECRET;
+  assert.equal((await send('x', { database: 'maint-db', title: 'v1' })).statusCode, 401, 'off until a secret is set');
+  process.env.DEPLOY_WEBHOOK_SECRET = 'deploy-secret-123';
+  assert.equal((await send('wrong-secret-123', { database: 'maint-db', title: 'v1' })).statusCode, 401);
+  assert.equal((await send('deploy-secret-123', { database: 'nope', title: 'v1' })).statusCode, 404);
+  const ok = await send('deploy-secret-123', { database: 'MAINT-DB', title: 'api v5.0.1', detail: 'from CI' });
+  assert.equal(ok.statusCode, 200, ok.body);
+  const list = (await diego.call('GET', '/api/maintenance')).json;
+  assert.ok(list.releases.some((r) => r.title === 'api v5.0.1' && r.source === 'pipeline' && r.target.name === 'maint-db'));
+});

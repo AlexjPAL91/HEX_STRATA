@@ -9,7 +9,10 @@ import { askDex } from '../../dex.jsx';
 
 const DAY = 86400e3;
 const KINDS = { patch: ['Patching', 'wrench'], upgrade: ['Upgrade', 'layers'], config: ['Configuration', 'cog'], index: ['Index work', 'list'], backup: ['Backup', 'database'],
-  restore_test: ['Restore test', 'refresh'], hardware: ['Hardware', 'server'], other: ['Other', 'flag'] };
+  restore_test: ['Restore test', 'refresh'], hardware: ['Hardware', 'server'], release: ['Release or push', 'upload'], other: ['Other', 'flag'] };
+// what the colours mean: red when the database goes down, yellow for lighter maintenance, blue for releases and pushes
+export const catOf = (w) => (w.kind === 'release' ? 'release' : w.impact === 'downtime' ? 'hard' : 'minor');
+const CAT = { hard: 'Hard maintenance: the database is down', minor: 'Minor maintenance: slower, read-only or no impact', release: 'Releases and pushes' };
 const IMPACT = { none: ['No impact', 'good'], slower: ['May be slower', 'neutral'], read_only: ['Read-only', 'warn'], downtime: ['Downtime', 'bad'] };
 const PHASE = { in_progress: ['In progress', 'info'], upcoming: ['Approved', 'good'], waiting: ['Waiting for approval', 'warn'], not_approved_now: ['Due now, not approved', 'bad'],
   finished: ['Finished', 'neutral'], rejected: ['Turned down', 'neutral'], cancelled: ['Cancelled', 'neutral'] };
@@ -94,16 +97,37 @@ function CardsView({ M, fmt, open }) {
     ['Recently finished', M.items.filter((w) => w.phase === 'finished' || (w.last && Date.now() - new Date(w.last.end) < 14 * DAY && w.phase !== 'in_progress'))
       .filter((w, i, a) => a.indexOf(w) === i && w.last).sort((a, b) => new Date(b.last.end) - new Date(a.last.end)).slice(0, 8)],
   ];
-  return groups.map(([name, items]) => items.length > 0 && (
-    <section key={name} className="mt-section"><h3 className="mt-h">{name}<span className="n">{items.length}</span></h3>
-      <div className="mt-cards">{items.map((w) => <WindowCard key={w.id + name} w={w} fmt={fmt} open={open} finished={name === 'Recently finished'} />)}</div></section>));
+  const pushes = (M.releases || []).filter((r) => new Date(r.at) <= Date.now() && Date.now() - new Date(r.at) < 21 * DAY);
+  return (
+    <>
+      <div className="gv-legend mt-legend"><span><i className="gv-sw cat-hard" />Hard maintenance (database down)</span><span><i className="gv-sw cat-minor" />Minor maintenance</span><span><i className="gv-sw cat-release" />Releases and pushes</span></div>
+      {groups.map(([name, items]) => items.length > 0 && (
+        <section key={name} className="mt-section"><h3 className="mt-h">{name}<span className="n">{items.length}</span></h3>
+          <div className="mt-cards">{items.map((w) => <WindowCard key={w.id + name} w={w} fmt={fmt} open={open} finished={name === 'Recently finished'} />)}</div></section>))}
+      <section className="mt-section"><h3 className="mt-h">Pushed in the last three weeks<span className="n">{pushes.length}</span></h3>
+        <Card sub={`Deployments and upgrades as they happened: from build pipelines (POST /api/hooks/deploy), finished release windows, events added by hand, and version changes Hex noticed. They’re blue on the calendar.`}>
+          <ol className="rl-list">{pushes.map((r) => <Push key={r.id} r={r} fmt={fmt} />)}
+            {!pushes.length && <li className="muted">Nothing pushed in the last three weeks.</li>}</ol>
+        </Card></section>
+    </>
+  );
+}
+const SRC = { pipeline: 'from the build pipeline', hex: 'noticed by Hex', person: 'added by hand', agent: 'from the agent', sample: 'sample data' };
+function Push({ r, fmt }) {
+  return (
+    <li className="rl-item">
+      <span className="rl-ic" aria-hidden="true"><Icon name={r.kind === 'restart' ? 'layers' : 'upload'} size={14} /></span>
+      <span className="rl-body"><strong>{r.title}</strong>{r.detail && <span className="muted">{r.detail}</span>}
+        <span className="rl-meta">{fmt.day(r.at)}, {fmt.time(r.at)} · {r.target ? <Link className="link" to={`/hex/monDb/${r.target.id}`}>{r.target.name}</Link> : 'every database'} · {r.who ? `by ${r.who}` : SRC[r.source] || r.source}</span></span>
+    </li>
+  );
 }
 function WindowCard({ w, fmt, open, finished }) {
   const run = finished ? w.last : w.current || w.next || w.last;
   const block = w.clashes.find((c) => c.freeze.mode === 'block'), warn = w.clashes.find((c) => c.freeze.mode === 'warn');
   const pct = w.phase === 'in_progress' && w.current ? Math.min(100, Math.max(0, (100 * (Date.now() - new Date(w.current.start))) / (new Date(w.current.end) - new Date(w.current.start)))) : null;
   return (
-    <button type="button" className={`mt-card ph-${finished ? 'finished' : w.phase} im-${w.impact}`} onClick={() => open(w.id)}>
+    <button type="button" className={`mt-card ph-${finished ? 'finished' : w.phase} cat-${catOf(w)}`} onClick={() => open(w.id)}>
       <div className="mt-card-head"><span className="mt-kind"><Icon name={KINDS[w.kind]?.[1] || 'flag'} size={16} /></span>
         <span className="mt-card-title"><strong>{w.title}</strong><span className="muted">{KINDS[w.kind]?.[0]}{w.ticket ? ` · ${w.ticket}` : ''}</span></span>
         <Pill m={PHASE} k={finished ? 'finished' : w.phase} /></div>
@@ -117,7 +141,8 @@ function WindowCard({ w, fmt, open, finished }) {
       </div>
       {finished && w.last?.outcome && <div className={`mt-outcome ${w.last.ok === false ? 'bad' : 'good'}`}><Icon name={w.last.ok === false ? 'alert' : 'check'} size={14} />{w.last.outcome}</div>}
       {!finished && w.phase === 'in_progress' && Object.keys(w.held).length > 0 && <div className="mt-held">So far: {Object.entries(w.held).map(([a, n]) => `${n} ${{ notify: 'sent', owner: 'to the owner', expected: 'expected', hold: 'held' }[a]}`).join(' · ')}</div>}
-      {!finished && block && !w.emergency && <div className="mt-clash bad"><Icon name="alert" size={14} />In the freeze “{block.freeze.name}”: can’t be approved as it is</div>}
+      {!finished && block && !w.emergency && w.status !== 'approved' && (w.repeat?.freq === 'none' || !w.repeat) && <div className="mt-clash bad"><Icon name="alert" size={14} />In the freeze “{block.freeze.name}”: can’t be approved as it is</div>}
+      {!finished && block && !w.emergency && (w.status === 'approved' || (w.repeat && w.repeat.freq !== 'none')) && <div className="mt-clash warn"><Icon name="calendar" size={14} />Skips {w.skippedRuns > 1 ? `${w.skippedRuns} runs` : 'a run'} during “{block.freeze.name}”</div>}
       {!finished && block && w.emergency && <div className="mt-clash warn"><Icon name="zap" size={14} />Emergency during “{block.freeze.name}”</div>}
       {!finished && !block && warn && <div className="mt-clash warn"><Icon name="alert" size={14} />During “{warn.freeze.name}” (warning)</div>}
     </button>
@@ -133,6 +158,8 @@ function CalendarView({ M, fmt, month, setMonth, open }) {
   const runs = M.items.filter((w) => !['cancelled', 'rejected'].includes(w.status)).flatMap((w) => w.runs.map((r) => ({ ...r, w })));
   const byDay = {};
   for (const r of runs) { for (let t = new Date(r.start).getTime(); t < new Date(r.end).getTime(); t += DAY) (byDay[fmt.key(t)] ||= []).push(r); const k = fmt.key(new Date(r.end).getTime() - 1); if (!(byDay[k] || []).includes(r)) (byDay[k] ||= []).push(r); }
+  const pushDay = {};
+  for (const r of M.releases || []) (pushDay[fmt.key(r.at)] ||= []).push(r);
   const frz = (k) => M.freezes.filter((f) => fmt.key(f.starts) <= k && k <= fmt.key(new Date(f.ends).getTime() - 1));
   const hol = (k) => M.holidays.filter((h) => h.date === k);
   const today = keyOf(new Date()), cur = month.getMonth();
@@ -143,35 +170,38 @@ function CalendarView({ M, fmt, month, setMonth, open }) {
       end={<span className="tabs"><button className="btn small" onClick={() => shift(-1)} aria-label="Previous month">‹</button><button className="btn small" onClick={() => { setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1)); setSel(null); }}>Today</button><button className="btn small" onClick={() => shift(1)} aria-label="Next month">›</button></span>}>
       <div className="mc-grid" role="grid" aria-label="Maintenance calendar">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <div key={d} className="mc-dow" role="columnheader">{d}</div>)}
-        {days.map((d) => { const k = keyOf(d), fz = frz(k), items = byDay[k] || [], hs = hol(k);
+        {days.map((d) => { const k = keyOf(d), fz = frz(k), items = byDay[k] || [], hs = hol(k), pushed = pushDay[k] || [], room = Math.max(1, 3 - Math.min(pushed.length, 1));
           return (
             <div key={k} role="gridcell" tabIndex={0} aria-selected={selK === k} onClick={() => setSel(k)} onKeyDown={(e) => { if (e.key === 'Enter') setSel(k); }}
               className={`mc-day ${d.getMonth() !== cur ? 'other' : ''} ${k === today ? 'today' : ''} ${fz.some((f) => f.mode === 'block') ? 'frz-block' : fz.length ? 'frz-warn' : ''} ${selK === k ? 'sel' : ''}`}>
               <span className="mc-num">{d.getDate()}</span>
               {fz.slice(0, 1).map((f) => <span key={f.id} className={`mc-frz ${f.mode}`} title={f.name}>{f.mode === 'block' ? '⛔' : '▲'} {f.name}</span>)}
               {hs.length > 0 && <span className="mc-hol" title={hs.map((h) => `${h.name} (${h.region})`).join('\n')}>{[...new Set(hs.map((h) => h.region))].join(', ')} · {hs[0].name}{hs.length > 1 ? ` +${hs.length - 1}` : ''}</span>}
-              {items.slice(0, 3).map((r) => <button key={r.w.id + String(r.start)} type="button" className={`mc-ev im-${r.w.impact} st-${r.w.status} ${r.blocked ? 'blocked' : ''}`} onClick={(e) => { e.stopPropagation(); open(r.w.id); }}
+              {items.slice(0, room).map((r) => <button key={r.w.id + String(r.start)} type="button" className={`mc-ev cat-${catOf(r.w)} st-${r.w.status} ${r.blocked ? 'blocked' : ''}`} onClick={(e) => { e.stopPropagation(); open(r.w.id); }}
                 title={`${r.w.title}\n${fmt.span(r.start, r.end)}`}>{fmt.key(r.start) === k ? fmt.time(r.start) : '…'} {r.w.title}</button>)}
-              {items.length > 3 && <span className="mc-more">+{items.length - 3} more</span>}
+              {pushed.length > 0 && <span className="mc-push" title={pushed.map((r) => `${fmt.time(r.at)} ${r.title}${r.target ? ` (${r.target.name})` : ''}`).join('\n')}>
+                <Icon name="upload" size={11} />{pushed.length === 1 ? pushed[0].title : `${pushed.length} pushes`}</span>}
+              {items.length > room && <span className="mc-more">+{items.length - room} more</span>}
             </div>); })}
       </div>
       <div className="gv-legend">
-        <span><i className="gv-sw mc-sw-downtime" />Downtime</span><span><i className="gv-sw mc-sw-read_only" />Read-only</span><span><i className="gv-sw mc-sw-slower" />Slower or no impact</span>
-        <span><i className="gv-sw mc-sw-req" />Dashed: waiting for approval</span><span><i className="gv-sw mc-sw-block" />⛔ Freeze: no changes</span><span><i className="gv-sw mc-sw-warn" />▲ Freeze: warning</span></div>
-      <DayAgenda k={selK} runs={byDay[selK] || []} freezes={frz(selK)} holidays={hol(selK)} fmt={fmt} open={open} />
+        <span><i className="gv-sw cat-hard" />Hard maintenance (down)</span><span><i className="gv-sw cat-minor" />Minor maintenance</span><span><i className="gv-sw cat-release" />Planned release</span><span><i className="gv-sw mc-sw-push" />Pushed</span>
+        <span><i className="gv-sw mc-sw-req" />Dashed: waiting for approval</span><span><s>Struck through</s>: skipped, falls in a freeze</span><span><i className="gv-sw mc-sw-block" />⛔ Freeze: no changes</span><span><i className="gv-sw mc-sw-warn" />▲ Freeze: warning</span></div>
+      <DayAgenda k={selK} runs={byDay[selK] || []} pushes={pushDay[selK] || []} freezes={frz(selK)} holidays={hol(selK)} fmt={fmt} open={open} />
     </Card>
   );
 }
-function DayAgenda({ k, runs, freezes, holidays, fmt, open }) {
+function DayAgenda({ k, runs, pushes = [], freezes, holidays, fmt, open }) {
   const d = new Date(`${k}T12:00:00`);
   return (
     <div className="mc-agenda">
       <h4>{d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h4>
       {freezes.map((f) => <p key={f.id} className={`mc-ag-frz ${f.mode}`}><Icon name={f.mode === 'block' ? 'lock' : 'alert'} size={14} /><strong>{f.name}</strong> · {fmt.span(f.starts, f.ends)} · {f.mode === 'block' ? 'no changes' : 'changes get a warning'}</p>)}
       {holidays.map((h) => <p key={h.region + h.name} className="muted"><Icon name="flag" size={14} /> {h.name} ({h.region})</p>)}
-      {runs.map((r) => <button key={r.w.id + String(r.start)} type="button" className="mc-ag-item" onClick={() => open(r.w.id)}>
+      {runs.map((r) => <button key={r.w.id + String(r.start)} type="button" className={`mc-ag-item cat-${catOf(r.w)}`} onClick={() => open(r.w.id)}>
         <span className="mc-ag-time">{fmt.time(r.start)}–{fmt.time(r.end)}</span><strong>{r.w.title}</strong><span className="muted">{where(r.w).join(', ')}</span><Pill m={IMPACT} k={r.w.impact} />{r.w.status === 'requested' && <Pill m={PHASE} k="waiting" />}</button>)}
-      {!runs.length && !freezes.length && !holidays.length && <p className="muted">Nothing planned.</p>}
+      {pushes.length > 0 && <ol className="rl-list">{pushes.map((r) => <Push key={r.id} r={r} fmt={fmt} />)}</ol>}
+      {!runs.length && !pushes.length && !freezes.length && !holidays.length && <p className="muted">Nothing planned or pushed.</p>}
     </div>
   );
 }
@@ -319,7 +349,7 @@ function WindowEditor({ start, M, fmt, onClose }) {
         <p className="muted" style={{ margin: 0 }}>A DBA other than you approves it{editing && start.status === 'approved' ? '. Changing when or where it runs, or how it alerts, needs approving again' : ''}.</p>
         <div className="hx-form">
           <Field label="What’s being done"><input value={f.title} onChange={set('title')} placeholder="Apply 19.22 to EBSPRD" /></Field>
-          <Field label="Kind"><select value={f.kind} onChange={set('kind')}>{Object.entries(KINDS).map(([k, [n]]) => <option key={k} value={k}>{n}</option>)}</select></Field>
+          <Field label="Kind"><select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value, impact: e.target.value === 'release' && f.impact === 'downtime' ? 'none' : f.impact })}>{Object.entries(KINDS).map(([k, [n]]) => <option key={k} value={k}>{n}</option>)}</select></Field>
           <Field label={`Starts (${fmt.zone(new Date())})`}><input type="datetime-local" value={f.when} onChange={set('when')} /></Field>
           <Field label="Lasts"><select value={f.minutes} onChange={set('minutes')}>{[30, 60, 90, 120, 180, 240, 360, 480, 720, 1440].map((m) => <option key={m} value={m}>{dur(m)}</option>)}</select></Field>
           <Field label="Repeats"><select value={f.repeat.freq} onChange={(e) => setF({ ...f, repeat: { ...f.repeat, freq: e.target.value } })}>

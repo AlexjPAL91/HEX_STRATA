@@ -130,6 +130,7 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 | POST | /api/maintenance-freezes | DBA | Add or accept one `{ name, startsAt, endsAt, scope, region, mode, why, key, source }` |
 | PUT / DELETE | /api/maintenance-freezes/:id | DBA | Change or remove one |
 | POST | /api/maintenance-freezes/dismiss | DBA | `{ key }`: don't recommend it again |
+| POST | /api/hooks/deploy | `Authorization: Bearer <DEPLOY_WEBHOOK_SECRET>` (no session) | A build pipeline reports a push `{ database, title, detail?, at? }`; it shows in blue on the maintenance calendar and as a marker on the database's charts |
 | GET | /api/monitor/targets/:id/maintenance | any | The window running on a database now, or its next one |
 | PUT | /api/monitor/targets/:id/fix-login | DBA | `{ username, password }`: the login fixes run with (empty username removes it) |
 | GET / PUT | /api/monitor/routing | any / DBA | Routes, owner groups and groups / save `{ routes, owners }` |
