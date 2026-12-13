@@ -12,6 +12,7 @@ import { LookProvider, useLook, withDefaults, applyTheme, BrandMark } from './lo
 import { workspacesFor, workspaceOf, AlertsProvider, WorkspaceTabs } from './workspaces.jsx';
 import { DexButton } from './dex.jsx';
 import { SpaceChip } from './pages/hex/Share.jsx';
+import { SideNav, TabRow } from './sidenav.jsx';
 
 export const Session = createContext(null);
 export const useSession = () => useContext(Session);
@@ -51,8 +52,10 @@ function Shell() {
       {DEMO && <div className="demo-banner" role="note"><strong>Hex demo</strong> · sample database estate, signed in as Alex Jackson (admin). Look around freely; Admin › Appearance and statuses can be changed and reset when you reload. Saving, importing and downloads work in the deployed app.</div>}
       <header className="hdr-stack">
         <TopNav list={list} ws={ws} />
-        <SubNav ws={ws} />
+        {!ws.side && <SubNav ws={ws} />}
       </header>
+      <div className={ws.side ? 'side-layout' : 'top-layout'}>
+      {ws.side && <SideNav key={ws.id} ws={ws} me={me} />}
       <main className="page" key={loc.pathname}>
         <Routes>
           <Route path="/" element={<Navigate to={start} replace />} />
@@ -62,6 +65,7 @@ function Shell() {
           <Route path="/:area/:page/:rowId" element={<PageView record />} />
         </Routes>
       </main>
+      </div>
     </div>
     </AlertsProvider>
   );
@@ -94,8 +98,9 @@ function TopNav({ list, ws }) {
           <button type="button" className="avatar" aria-haspopup="true" aria-expanded={menu} aria-label={`${me.user.name}: your menu`} onClick={() => setMenu(!menu)}>{initials}</button>
           {menu && <div className="hdr-menu" role="menu">
             <div className="hdr-menu-who"><strong>{me.user.name}</strong><span className="muted">{me.user.is_admin ? 'Admin' : me.user.title}</span></div>
-            <Link role="menuitem" to="/hex/prefs" onClick={() => setMenu(false)}><Icon name="user" size={16} />Preferences</Link>
-            <Link role="menuitem" to="/hex/notifications" onClick={() => setMenu(false)}><Icon name="bell" size={16} />Notifications{me.unread > 0 && <span className="count">{me.unread}</span>}</Link>
+            <span className="hdr-menu-k">Your settings</span>
+            {(list.find((w) => w.id === 'configure')?.groups[0][1] || [['prefs', 'Preferences', 'hex'], ['notifications', 'Notifications', 'hex']]).map(([id, name, ar]) => (
+              <Link key={id} role="menuitem" to={`/${ar}/${id}`} onClick={() => setMenu(false)}><Icon name={{ prefs: 'user', notifications: 'bell', myAlerts: 'alert', digest: 'spark', dexChat: 'link' }[id] || iconFor(name, id)} size={16} />{name}{id === 'notifications' && me.unread > 0 && <span className="count">{me.unread}</span>}</Link>))}
             <button type="button" role="menuitem" onClick={out}><Icon name="logout" size={16} />Sign out</button>
           </div>}
         </div>
@@ -147,19 +152,7 @@ function NotifBell({ unread }) {
 /** The current workspace’s pages, as a row of tabs under the top bar. */
 function SubNav({ ws }) {
   const me = useSession();
-  const area = me.areas.find((a) => a.id === ws.area);
-  return (
-    <nav className="subnav" aria-label={`${ws.name} pages`}>
-      {ws.groups.map(([g, items], gi) => (
-        <span className="subnav-group" key={g || ws.id}>
-          {g && g.toLowerCase() !== ws.name.toLowerCase() && <span className="subnav-label">{g}</span>}
-          {items.map(([id, name, ar = ws.area]) => <NavLink key={`${ar}/${id}`} to={`/${ar}/${id}`} className={({ isActive }) => (isActive ? 'active' : '')}>
-            <Icon name={ar === 'hex' && id === area?.landing ? 'home' : iconFor(name, id)} size={16} />{name}</NavLink>)}
-          {gi < ws.groups.length - 1 && <span className="subnav-sep" aria-hidden="true" />}
-        </span>
-      ))}
-    </nav>
-  );
+  return <TabRow ws={ws} area={me.areas.find((a) => a.id === ws.area)} label={`${ws.name} pages`} />;
 }
 
 function AreaHome() {

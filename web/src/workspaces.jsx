@@ -34,11 +34,11 @@ export function workspacesFor(me) {
   const setup = hex?.role === 'dba' ? hex.nav.find(([g]) => g === 'MONITORING SETUP') : null;
   if (setup || admin) {
     const groups = [...(setup ? [['MONITORING SETUP', tag(setup[1], 'hex')]] : []), ...(admin ? admin.nav.map(([g, items]) => [g, tag(items, 'admin')]) : [])];
-    out.push({ id: 'admin', name: 'Admin', icon: 'cog', blurb: admin ? 'Monitoring setup, people, access, appearance, reports and import' : 'Monitoring setup: rules, databases, agents, runbooks and routing',
+    out.push({ id: 'admin', name: 'Admin', icon: 'cog', side: true, blurb: admin ? 'Monitoring setup, people, access, appearance, reports and import' : 'Monitoring setup: rules, databases, agents, runbooks and routing',
       area: admin ? 'admin' : 'hex', groups, home: admin ? `/admin/${admin.landing}` : `/hex/${setup[1][0][0]}` });
   }
   const conf = hex?.nav.find(([g]) => g === 'CONFIGURE');
-  if (conf) out.push({ id: 'configure', name: 'Configure', icon: 'user', blurb: 'Your preferences, alerts, digest and chat apps', area: 'hex', groups: [[null, tag(conf[1], 'hex')]], home: `/hex/${conf[1][0][0]}` });
+  if (conf) out.push({ id: 'configure', name: 'Your settings', icon: 'user', side: true, hideTab: true, blurb: 'Your preferences, alerts, digest and chat apps', area: 'hex', groups: [[null, tag(conf[1], 'hex')]], home: `/hex/${conf[1][0][0]}` });
   return out.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
 }
 
@@ -82,7 +82,7 @@ export function WorkspaceTabs({ list, current }) {
   const { alerts } = useAlerts();
   return (
     <nav className="ws-tabs" aria-label="Workspaces">
-      {list.map((w) => {
+      {list.filter((w) => !w.hideTab).map((w) => {
         const s = alerts?.[w.id];
         return (
           <Link key={w.id} to={w.home} className={`ws-tab lv-${s?.level || 'none'}`} aria-current={w.id === current.id ? 'page' : undefined}>

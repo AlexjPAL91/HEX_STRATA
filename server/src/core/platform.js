@@ -31,7 +31,7 @@ export default async function platformRoutes(app) {
     const prefs = parse(z.object({
       mode: z.enum(['light', 'dark', 'contrast', 'system']).optional(), scheme: z.string().max(30).optional(), texture: z.string().max(30).optional(),
       density: z.enum(['comfortable', 'compact']).optional(), width: z.enum(['full', 'centered']).optional(), menu: z.enum(['full', 'simple']).optional(),
-      logoColor: z.enum(['auto', 'theme', 'original', 'same']).optional(), push: z.record(z.boolean()).optional(), sparkAutoListen: z.boolean().optional(), sparkSpeak: z.boolean().optional(),
+      logoColor: z.enum(['auto', 'theme', 'original', 'same']).optional(), push: z.record(z.boolean()).optional(), sparkAutoListen: z.boolean().optional(), sparkSpeak: z.boolean().optional(), sidePinned: z.boolean().optional(),
     }).strict(), req.body);
     await q(`INSERT INTO preferences (user_id, prefs) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET prefs = preferences.prefs || $2, updated_at = now()`, [req.user.id, prefs]);
     return { ok: true };
