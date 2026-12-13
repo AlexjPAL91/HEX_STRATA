@@ -1,4 +1,4 @@
-// Workspaces: the major areas of Hex (Estate, Monitoring, Governance, Hex database, Admin), each with its own pages.
+// Workspaces: the major areas of Hex (Estate, Monitoring, Governance, Hex database, Admin, Configure), each with its own pages.
 // The sidebar's Workspace picker and the tabs along the top both switch between them; each tab shows its alert
 // level with an icon, a colour and a count, so a problem anywhere is visible from everywhere.
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
@@ -8,38 +8,48 @@ import { Icon } from './components/icons.jsx';
 
 const DEF = {
   'ESTATE': { id: 'estate', name: 'Estate', icon: 'layers', blurb: 'The map, databases, pipelines and backups' },
-  'MONITORING': { id: 'monitoring', name: 'Monitoring', icon: 'pulse', blurb: 'Live status, incidents and alert rules' },
-  'GOVERNANCE': { id: 'governance', name: 'Governance', icon: 'shield', blurb: 'Data quality, access and activity' },
+  'MONITORING': { id: 'monitoring', name: 'Monitoring', icon: 'pulse', blurb: 'Live status, dashboards, incidents and tuning' },
+  'GOVERNANCE': { id: 'governance', name: 'Governance', icon: 'shield', blurb: 'Data quality, access, config drift and security' },
   'THIS APP’S DATABASE': { id: 'appdb', name: 'Hex database', icon: 'server', blurb: 'Hex’s own database: health, tables, checks' },
 };
-const ORDER = ['estate', 'monitoring', 'governance', 'appdb', 'admin'];
+const ORDER = ['estate', 'monitoring', 'governance', 'appdb', 'admin', 'configure'];
 // pages that aren’t in a menu, and the workspace they belong to
 const EXTRA = { monDb: 'monitoring' };
 
-/** [{ id, name, icon, blurb, area, groups: [[label|null, items]], home }] for what this person can open. */
+/**
+ * [{ id, name, icon, blurb, area, groups: [[label|null, items]], home }] for what this person can open.
+ * Each item is [page, name, area]. Admin holds the setup pages for DBAs and, for admins, the platform's own;
+ * Configure holds each person's own settings.
+ */
 export function workspacesFor(me) {
   const hex = me.areas.find((a) => a.id === 'hex'), admin = me.areas.find((a) => a.id === 'admin');
   const out = [];
+  const tag = (items, area) => items.map(([id, name]) => [id, name, area]);
   if (hex) for (const [g, items] of hex.nav) {
     const d = DEF[g];
     if (!d) continue;
     if (d.id === 'appdb' && hex.role === 'viewer') continue; // its pages are for analysts and DBAs
-    out.push({ ...d, area: 'hex', groups: [[null, items]], home: `/hex/${items[0][0]}` });
+    out.push({ ...d, area: 'hex', groups: [[null, tag(items, 'hex')]], home: `/hex/${items[0][0]}` });
   }
-  if (admin) out.push({ id: 'admin', name: 'Admin', icon: 'cog', blurb: 'People, access, appearance, reports and import', area: 'admin', groups: admin.nav, home: `/admin/${admin.landing}` });
+  const setup = hex?.role === 'dba' ? hex.nav.find(([g]) => g === 'MONITORING SETUP') : null;
+  if (setup || admin) {
+    const groups = [...(setup ? [['MONITORING SETUP', tag(setup[1], 'hex')]] : []), ...(admin ? admin.nav.map(([g, items]) => [g, tag(items, 'admin')]) : [])];
+    out.push({ id: 'admin', name: 'Admin', icon: 'cog', blurb: admin ? 'Monitoring setup, people, access, appearance, reports and import' : 'Monitoring setup: rules, databases, agents, runbooks and routing',
+      area: admin ? 'admin' : 'hex', groups, home: admin ? `/admin/${admin.landing}` : `/hex/${setup[1][0][0]}` });
+  }
+  const conf = hex?.nav.find(([g]) => g === 'CONFIGURE');
+  if (conf) out.push({ id: 'configure', name: 'Configure', icon: 'user', blurb: 'Your preferences, alerts, digest and chat apps', area: 'hex', groups: [[null, tag(conf[1], 'hex')]], home: `/hex/${conf[1][0][0]}` });
   return out.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
 }
-/** The YOU group (notifications, preferences), shown in every workspace. */
-export const youGroup = (me) => me.areas.find((a) => a.id === 'hex')?.nav.find(([g]) => g === 'YOU') || null;
 
-/** The workspace a path belongs to; pages outside every workspace (preferences, notifications) keep the last one. */
+/** The workspace a path belongs to; pages outside every workspace keep the last one. */
 let lastWs = 'estate';
 export function workspaceOf(list, pathname) {
   const [, area, page] = pathname.split('/');
   let id = null;
   if (area === 'admin') id = 'admin';
   else if (page && EXTRA[page]) id = EXTRA[page];
-  else if (page) id = list.find((w) => w.groups.some(([, items]) => items.some(([p]) => p === page)))?.id || null;
+  else if (page) id = list.find((w) => w.groups.some(([, items]) => items.some(([p, , a]) => p === page && a === area)))?.id || null;
   if (id) lastWs = id;
   return list.find((w) => w.id === (id || lastWs)) || list[0];
 }

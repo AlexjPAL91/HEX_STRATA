@@ -154,7 +154,10 @@ export async function workspaceAlerts(user, role) {
   const [eb, ew] = await tally(['str_dbestate', 'str_dbpipes', 'str_dbbackups']);
   // a monitored database that is down counts against the estate too
   out.estate = say(eb, ew, (n) => `${n} need action`, (n) => `${n} need a look`, 'Nothing needs attention');
-  const [gb, gw] = await tally(['str_dbquality', 'str_dbaccess']);
+  let [gb, gw] = await tally(['str_dbquality', 'str_dbaccess']);
+  // security signals nobody has reviewed yet count too
+  const sec = await one("SELECT count(*) FILTER (WHERE severity = 'critical')::int AS crit, count(*) FILTER (WHERE severity = 'warning')::int AS warn FROM mon_security WHERE reviewed_at IS NULL AND at > now() - interval '30 days'").catch(() => ({ crit: 0, warn: 0 }));
+  gb += sec.crit; gw += sec.warn;
   out.governance = say(gb, gw, (n) => `${n} failing or flagged`, (n) => `${n} to review`, 'All rules passing');
 
   if (role === 'analyst' || role === 'dba') {
@@ -165,11 +168,17 @@ export async function workspaceAlerts(user, role) {
     const [hb, hw] = appdbCache.v;
     out.appdb = say(hb, hw, (n) => plural(n, 'serious problem', 'serious problems'), (n) => plural(n, 'thing to check', 'things to check'), 'Healthy');
   }
+  if (role === 'dba') {
+    const s = await one(`SELECT (SELECT count(*)::int FROM mon_fixes WHERE status = 'requested') AS fixes,
+        (SELECT count(*)::int FROM mon_agents WHERE enabled AND last_seen < now() - interval '10 minutes') AS agents`).catch(() => ({ fixes: 0, agents: 0 }));
+    out.admin = say(0, s.fixes + s.agents, () => '', () => [s.fixes && plural(s.fixes, 'fix to approve', 'fixes to approve'), s.agents && plural(s.agents, 'agent not reporting', 'agents not reporting')].filter(Boolean).join(' · '), 'All in order');
+  }
   if (user.is_admin) {
     const a = await one(`SELECT (SELECT count(*)::int FROM jobs WHERE ok = false) AS jobs,
         (SELECT count(*)::int FROM automation_runs WHERE NOT ok AND at > now() - interval '7 days') AS autos,
         (SELECT count(*)::int FROM users WHERE status = 'invited' AND created_at < now() - interval '14 days') AS invites`);
-    out.admin = say(a.jobs + a.autos, a.invites, (n) => plural(n, 'failed job or automation', 'failed jobs or automations'), (n) => plural(n, 'stale invitation', 'stale invitations'), 'All in order');
+    const prev = out.admin || { count: 0, level: 'ok', text: '' };
+    out.admin = say(a.jobs + a.autos, a.invites + (prev.level === 'warn' ? prev.count : 0), (n) => plural(n, 'failed job or automation', 'failed jobs or automations'), (n) => plural(n, 'stale invitation', 'stale invitations'), 'All in order');
   }
   return out;
 }
@@ -234,13 +243,28 @@ export function extendStrata(m) {
     topology: { title: ['Live', 'topology'], sub: 'The applications connected to each monitored database, the databases themselves coloured by live health, their replicas and the pipelines between them. Select anything to see what it’s connected to.', component: 'MonitorTopology' },
     incidents: { title: ['Incidents', 'and alerts'], sub: 'Each time a database crosses an alert rule for long enough, an incident opens. It closes by itself when things are back to normal, or a DBA resolves it.', component: 'MonitorIncidents' },
     alertRules: { title: ['Alert', 'rules'], sub: 'What counts as a problem: a metric, a threshold and how long it has to last. Rules apply to every monitored database unless they name one.', component: 'MonitorRules' },
+    dashboards: { title: ['Your', 'dashboards'], sub: 'Build boards from tiles: charts, numbers, the fleet, alerts and problems. Keep them to yourself or share them; open any in wall mode for a big screen.', component: 'MonitorDashboards' },
+    tuning: { title: ['Find and', 'fix faster'], sub: 'For one database: indexes to add or drop, tables that need vacuum, queries whose plans changed, deadlocks, and what each query waits on.', component: 'MonitorTuning' },
+    fixes: { title: ['Fixes with', 'approval'], sub: 'Changes asked for from incidents, runbooks and the tuning pages. A DBA other than the person who asked approves each one; then Hex or the database’s agent runs it.', component: 'MonitorFixes' },
+    drift: { title: ['Config', 'drift'], sub: 'Each database’s settings side by side. A setting that differs from most databases of the same role (primaries, replicas) is marked.', component: 'MonitorDrift' },
+    security: { title: ['Security', 'signals'], sub: 'New superusers, privilege changes, bursts of failed sign-ins and first connections from new addresses, with each database’s security checks.', component: 'MonitorSecurity' },
+    runbooks: { title: ['Runbooks', ''], sub: 'The steps for each kind of alert. They appear on matching incidents, where people tick them off; a step can offer a fix.', component: 'MonitorRunbooks' },
+    routing: { title: ['Alert', 'routing'], sub: 'Who hears about which databases. Each database can have an owner group; routes send alerts to owners, to a group, or to the DBAs. Each person can still mute databases for themselves.', component: 'MonitorRouting' },
+    chatApps: { title: ['Dex in Teams', 'and Slack'], sub: 'Let people ask Dex from Microsoft Teams and Slack. Set up once here; each person links their own chat account under Configure.', component: 'MonitorChatApps' },
+    myAlerts: { title: ['Your alerts', 'and digest'], sub: 'Which alerts reach you, which databases you’ve muted, and Dex’s morning digest.', component: 'ConfigAlerts' },
+    digest: { title: ['Your daily', 'digests'], sub: 'Dex’s summary of the last day: what changed, what’s open, what’s unusual and what to watch.', component: 'ConfigDigest' },
+    dexChat: { title: ['Dex in Teams', 'and Slack'], sub: 'Link your Teams or Slack account to ask Dex from there. Dex answers as you, from what your Hex role lets you see.', component: 'ConfigDexChat' },
     monAgents: { title: ['Hex', 'agents'], sub: 'Small programs inside networks Hex can’t reach. Each checks the databases there with logins kept on its own machine, measures its server and reads the database logs. Here’s what each one does and how it’s doing.', component: 'MonitorAgents' },
     monTargets: { title: ['Monitored', 'databases'], sub: 'The databases Hex connects to, how, and how often. Use a read-only monitoring login; the password is encrypted and never shown again.', component: 'MonitorTargets' },
   });
   const nav = m.nav.map(([g, items]) => [g, items.filter(([id]) => id !== 'dbSchema')]).filter(([, items]) => items.length);
   nav.splice(1, 0, ['THIS APP’S DATABASE', [['dbHealth', 'Database health'], ['dbSchema', 'Table map'], ['dbChecks', 'Data checks'], ['dbJobs', 'Jobs and change log']]]);
-  nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['topology', 'Topology'], ['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases'], ['monAgents', 'Hex agents']]]);
-  nav.push(['YOU', [['notifications', 'Notifications'], ['prefs', 'Preferences']]]);
+  nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['dashboards', 'Dashboards'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['topology', 'Topology'], ['tuning', 'Tuning'], ['fixes', 'Fixes']]]);
+  const gov = nav.find(([g]) => g === 'GOVERNANCE');
+  if (gov) gov[1].push(['drift', 'Config drift'], ['security', 'Security signals']);
+  // the Admin tab (admins and DBAs) and the Configure tab (everyone's own settings)
+  nav.push(['MONITORING SETUP', [['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases'], ['monAgents', 'Hex agents'], ['runbooks', 'Runbooks'], ['routing', 'Alert routing'], ['chatApps', 'Teams and Slack']]]);
+  nav.push(['CONFIGURE', [['prefs', 'Preferences'], ['notifications', 'Notifications'], ['myAlerts', 'Alerts and digest'], ['digest', 'Daily digests'], ['dexChat', 'Dex in Teams and Slack']]]);
   m.nav = nav;
   m.pages.notifications = { title: ['Your', 'notifications'], sub: 'Alerts and updates from Hex.', component: 'Notifications' };
   m.pages.prefs = { title: ['Your', 'preferences'], sub: 'Light or dark, colours and layout, just for you.', component: 'Preferences' };

@@ -33,7 +33,7 @@ const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
   hasPassword: !!t.secret, interval: t.interval_sec, enabled: t.enabled, state: t.state, lastPoll: t.last_poll, lastOk: t.last_ok, lastError: t.last_error, took: t.took_ms,
-  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined });
+  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null });
 
 /** Latest reading of each metric for some targets: { [targetId]: { metric: value } } */
 async function latest(ids) {

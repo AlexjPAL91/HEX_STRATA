@@ -27,7 +27,7 @@ test('only Hex and Admin: each person sees Hex, admins also Admin', async () => 
   assert.equal(a.areas[0].name, 'Hex');
   assert.equal(a.access.hex, 'dba');
   const nav = a.areas[0].nav.map(([g]) => g);
-  assert.deepEqual(nav, ['ESTATE', 'MONITORING', 'THIS APP’S DATABASE', 'GOVERNANCE', 'YOU']);
+  assert.deepEqual(nav, ['ESTATE', 'MONITORING', 'THIS APP’S DATABASE', 'GOVERNANCE', 'MONITORING SETUP', 'CONFIGURE']);
   assert.ok(a.areas[1].nav.flatMap(([, i]) => i).some(([id]) => id === 'look'), 'Appearance is in Admin');
   const p = (await priya.call('GET', '/api/me')).json;
   assert.deepEqual(p.areas.map((x) => x.id), ['hex']);

@@ -17,6 +17,11 @@ services:
       # Optional: lets Claude write Dex's answers (without it Dex gives built-in answers)
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Optional: Dex in Slack (the app's signing secret) and Microsoft Teams (the outgoing webhook's token)
+      - key: SLACK_SIGNING_SECRET
+        sync: false
+      - key: TEAMS_WEBHOOK_SECRET
+        sync: false
       # Neon connection string, e.g. postgres://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require
       - key: DATABASE_URL
         sync: false

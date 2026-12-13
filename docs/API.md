@@ -93,3 +93,38 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 | POST | /api/dex/ask | `{ message, conversationId?, context?: { page, targetId } }` → `{ conversationId, message: { text, links, tools, mode } }` (30 a minute) |
 | GET | /api/dex/conversations | Your conversations |
 | GET / DELETE | /api/dex/conversations/:id | One conversation with its messages, or delete it |
+
+## Wave 4, Find and fix faster, Automate with Dex
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET / POST | /api/dashboards | any | Your dashboards and the shared ones / make one `{ name, shared, tiles: [{ id, type, w, h, title, config }] }` |
+| GET / PUT / DELETE | /api/dashboards/:id | any (owner, or a DBA for shared) | One dashboard |
+| POST | /api/dashboards/:id/copy | any | Your own copy |
+| GET | /api/monitor/targets/:id/series?range=30d\|90d\|1y | any | Long ranges, from the hourly roll-ups (`rollup: true`) |
+| GET | /api/monitor/drift | any | Every tracked setting across databases, with the odd ones out and each role's usual value |
+| GET | /api/monitor/security?days=&target=&kind= | any | Signals, counts, per-day totals and each database's security checks |
+| POST | /api/monitor/security/:id/review | analyst | Mark reviewed (again to reopen) |
+| GET | /api/monitor/targets/:id/tuning/indexes\|vacuum\|plans\|deadlocks\|waits?hours= | analyst | Index advisor, vacuum and bloat, plan changes, deadlocks, waits per query |
+| GET | /api/monitor/targets/:id/queries/:qid/advice | analyst | Plain-language reading of a query's plan, and indexes to add |
+| GET / POST | /api/monitor/runbooks | any / DBA | Runbooks |
+| PUT / DELETE | /api/monitor/runbooks/:id | DBA | Change or remove |
+| GET | /api/monitor/incidents/:id/runbooks | any | Matching runbooks with the steps done |
+| POST | /api/monitor/incidents/:id/steps | analyst | `{ runbookId, step, done }` |
+| GET | /api/monitor/fixes?status=all\|waiting\|open | any | Fixes, with the kinds Hex knows |
+| POST | /api/monitor/fixes | analyst | Ask for a fix `{ targetId, kind, params, reason, incidentId }`; Hex builds the SQL |
+| POST | /api/monitor/fixes/:id/approve \| reject | DBA, not the asker | Decide, with `{ note }`; approval runs it (fix login, agent, or by hand) |
+| POST | /api/monitor/fixes/:id/done | DBA | Mark an approved fix run by hand |
+| PUT | /api/monitor/targets/:id/fix-login | DBA | `{ username, password }`: the login fixes run with (empty username removes it) |
+| GET / PUT | /api/monitor/routing | any / DBA | Routes, owner groups and groups / save `{ routes, owners }` |
+| GET | /api/monitor/routing/preview?target=&severity=&metric= | any | Who would be told |
+| GET / PUT | /api/me/monitor-prefs | any | Your lowest severity, muted databases and digest settings |
+| GET | /api/dex/digests, /api/dex/digests/:id | any | Your digests |
+| POST | /api/dex/digest/now | any | Make today's digest now |
+| GET / PUT | /api/monitor/problems/:id/writeup | any / analyst | A problem's write-up (a live draft while it's open) / edit it |
+| POST | /api/monitor/problems/:id/writeup/redo | analyst | Write it again |
+| POST | /api/dex/chat/code | any | A one-time code to link Teams or Slack |
+| GET / DELETE | /api/dex/chat/links[/:platform] | any | Your linked chat accounts |
+| GET | /api/dex/chat/status | any | Whether Slack and Teams are set up, and their URLs |
+| POST | /api/chat/slack | Slack (signed) | The /dex slash command |
+| POST | /api/chat/teams | Teams (signed) | The Dex outgoing webhook |
+| POST | /api/agent/fixes, /api/agent/fixes/:id | agent token | Approved fixes for the agent's databases / the result |

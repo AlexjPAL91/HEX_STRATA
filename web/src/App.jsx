@@ -111,8 +111,8 @@ function SubNav({ ws }) {
       {ws.groups.map(([g, items], gi) => (
         <span className="subnav-group" key={g || ws.id}>
           {g && g.toLowerCase() !== ws.name.toLowerCase() && <span className="subnav-label">{g}</span>}
-          {items.map(([id, name]) => <NavLink key={id} to={`/${ws.area}/${id}`} className={({ isActive }) => (isActive ? 'active' : '')}>
-            <Icon name={ws.area === 'hex' && id === area?.landing ? 'home' : iconFor(name, id)} size={16} />{name}</NavLink>)}
+          {items.map(([id, name, ar = ws.area]) => <NavLink key={`${ar}/${id}`} to={`/${ar}/${id}`} className={({ isActive }) => (isActive ? 'active' : '')}>
+            <Icon name={ar === 'hex' && id === area?.landing ? 'home' : iconFor(name, id)} size={16} />{name}</NavLink>)}
           {gi < ws.groups.length - 1 && <span className="subnav-sep" aria-hidden="true" />}
         </span>
       ))}

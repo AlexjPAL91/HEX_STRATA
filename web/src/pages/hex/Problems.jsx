@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../../api.js';
+import { WriteupCard } from './Automate.jsx';
 import { Hero, Card, Tabs, Notice, Loading, useLoad } from '../../components/ui.jsx';
 import { Icon } from '../../components/icons.jsx';
 import { dateTime } from '../../format.js';
@@ -125,6 +126,7 @@ function ProblemDetail({ id }) {
       </section>}
       {r.incidents.length > 1 && <Card title="How it spread" sub="Arrows run from a cause to what it can lead to"><CauseGraph incs={r.incidents} edges={r.edges} rootId={r.rootId} /></Card>}
       <Card title="Timeline" sub="Each incident from when it opened until it cleared"><Timeline incs={r.incidents} from={r.from} to={r.to} rootId={r.rootId} /></Card>
+      <WriteupCard problem={p} canEdit={meta.role !== 'viewer'} />
       <Card title="Database load during the problem" sub="Sessions busy at once, by what they waited on">
         <WaitLegend waits={r.waits} /><LoadChart data={{ from: r.from, to: r.to, step: r.step, waits: r.waits, points: r.load }} height={190} />
       </Card>

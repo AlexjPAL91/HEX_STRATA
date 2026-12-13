@@ -72,6 +72,8 @@ export function Icon({ name, size = 18, stroke = 1.8, style, className }) {
 // Menu items: the first rule whose words appear in the item's name (or id) picks its icon.
 const RULES = [
   [/monitored databases/i, 'database'],
+  [/^dashboards$/i, 'grid'], [/^tuning$/i, 'wrench'], [/^fixes$/i, 'approve'], [/config drift/i, 'flow'], [/security signals/i, 'shield'],
+  [/runbooks/i, 'book'], [/alert routing/i, 'flow'], [/teams and slack/i, 'link'], [/alerts and digest/i, 'bell'], [/daily digests/i, 'report'], [/^preferences$/i, 'user'],
   [/hex agents/i, 'server'],
   [/live monitor/i, 'pulse'],
   [/pulse|dashboard|bench|switchboard|overview|home|flow\b|desk|today/i, 'pulse'],

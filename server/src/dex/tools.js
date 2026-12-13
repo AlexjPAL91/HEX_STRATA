@@ -4,7 +4,8 @@
 import { fmt } from '../monitor/index.js';
 
 const pct = (v) => (v == null ? '—' : `${Math.round(v)}%`);
-const gb = (b) => (b == null ? '—' : `${(b / 1024 ** 3).toFixed(b >= 100 * 1024 ** 3 ? 0 : 1)} GB`);
+const gb = (b) => (b == null ? '—' : Math.abs(b) < 1024 ** 3 ? `${Math.round(b / 1024 ** 2)} MB` : `${(b / 1024 ** 3).toFixed(b >= 100 * 1024 ** 3 ? 0 : 1)} GB`);
+const lastN = (n, unit) => (n === 1 ? `last ${unit}` : `last ${n} ${unit}s`);
 const ago = (v) => { const s = (Date.now() - new Date(v).getTime()) / 1000; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 129600 ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / 86400)} days ago`; };
 const STATUS = { ok: 'up', warning: 'up with a warning open', critical: 'up with a critical alert open', down: 'DOWN', paused: 'paused', unknown: 'waiting for its first check' };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -133,8 +134,8 @@ export const TOOLS = [
       const events = ev.json.filter((e) => new Date(e.at) <= new Date());
       const incs = (inc.json?.items || inc.json || []).filter((i) => new Date(i.openedAt) >= new Date(from));
       const data = { hours, events: events.map((e) => ({ at: e.at, kind: e.kind, title: e.title, detail: e.detail, database: e.target || 'all databases', by: e.who || e.source })), incidentsOpened: incs.map((i) => ({ at: i.openedAt, title: i.title, severity: i.severity, status: i.status })) };
-      const span = hours % 24 === 0 ? plural(hours / 24, 'day', 'days') : plural(hours, 'hour', 'hours');
-      const lines = [`**In the last ${span}${t ? ` on ${t.name}` : ''}:** ${plural(events.length, 'change or event', 'changes and events')}, ${plural(incs.length, 'incident opened', 'incidents opened')}.`];
+      const span = hours % 24 === 0 ? lastN(hours / 24, 'day') : lastN(hours, 'hour');
+      const lines = [`**In the ${span}${t ? ` on ${t.name}` : ''}:** ${plural(events.length, 'change or event', 'changes and events')}, ${plural(incs.length, 'incident opened', 'incidents opened')}.`];
       for (const e of events.slice(0, 8)) lines.push(`- ${ago(e.at)} · **${e.kind}** · ${e.title}${e.target ? ` (${e.target})` : ' (all databases)'}${e.detail ? ` — ${e.detail}` : ''}`);
       if (incs.length) {
         const by = {};
@@ -213,9 +214,9 @@ export const TOOLS = [
       const S = r.json, open = S.items.filter((x) => !x.reviewed);
       const failing = S.posture.flatMap((p) => p.checks.filter((c) => c.ok === false).map((c) => ({ database: p.name, check: c.name, severity: c.severity })));
       const data = { items: S.items.slice(0, 20).map((x) => ({ at: x.at, database: x.target.name, severity: x.severity, title: x.title, detail: x.detail, reviewed: !!x.reviewed })), failing };
-      const lines = [open.length ? `**${plural(open.length, 'security signal', 'security signals')} to review** in the last ${plural(days, 'day', 'days')}${t ? ` on ${t.name}` : ''}${S.counts.critical ? `, ${S.counts.critical} critical` : ''}:` : `No unreviewed security signals in the last ${plural(days, 'day', 'days')}${t ? ` on ${t.name}` : ''}.`];
+      const lines = [open.length ? `**${plural(open.length, 'security signal', 'security signals')} to review** in the ${lastN(days, 'day')}${t ? ` on ${t.name}` : ''}${S.counts.critical ? `, ${S.counts.critical} critical` : ''}:` : `No unreviewed security signals in the ${lastN(days, 'day')}${t ? ` on ${t.name}` : ''}.`];
       for (const x of open.slice(0, 5)) lines.push(`- ${x.severity === 'critical' ? '**Critical:** ' : ''}${x.title} (${ago(x.at)})${x.detail ? `. ${x.detail}` : ''}`);
-      if (failing.length) lines.push(`Posture: ${failing.slice(0, 4).map((f) => `${f.database} — ${f.check.toLowerCase()} fails`).join('; ')}${failing.length > 4 ? `; ${failing.length - 4} more` : ''}.`);
+      if (failing.length) lines.push(`Posture: ${failing.slice(0, 4).map((f) => `${f.database} fails “${f.check}”`).join('; ')}${failing.length > 4 ? `; ${failing.length - 4} more` : ''}.`);
       return { data, text: lines.join('\n'), links: [{ label: 'Security signals', to: '/hex/security' }] };
     },
   },

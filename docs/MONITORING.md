@@ -6,6 +6,16 @@ Hex connects to each monitored database with a read-only login, checks it on its
 **Also ready:** the **Hex agent**, for PostgreSQL databases Hex can't reach directly. It also measures the database server and reads the database logs.
 **Next:** SQL Server / Azure SQL, Oracle, MySQL, MongoDB and Snowflake. They can already be added under Monitored databases; Hex starts checking them once their collector ships.
 
+## Where things are
+Hex has six workspaces along the top:
+- **Estate** and **Hex database**: unchanged.
+- **Monitoring**: Live monitoring, Dashboards, Problems, Incidents, Topology, Tuning, Fixes.
+- **Governance**: adds Config drift and Security signals.
+- **Admin**, for DBAs and admins:
+  - **Monitoring setup** (Alert rules, Monitored databases, Hex agents, Runbooks, Alert routing, Teams and Slack), for DBAs.
+  - For admins, also the platform's own pages (people, access, appearance, reports, import).
+- **Configure**, for everyone's own settings: Preferences, Notifications, Alerts and digest, Daily digests, Dex in Teams and Slack.
+
 ## Pages (Hex › Monitoring)
 - **Live monitoring**: every monitored database as a card (up or down, response time, connections, transactions, cache hits, last hour's trend), open incidents and what cleared in the last 7 days. Refreshes every 30 seconds.
 - **A database's monitor** (`/hex/monDb/<id>`): status bar and open incidents, then tabs:
@@ -55,6 +65,89 @@ Monitored databases linked to a row in **Databases** colour the estate map on Be
   - Hex adds restarts and version upgrades by itself.
   - The API is `GET/POST /api/monitor/events` and `DELETE /api/monitor/events/:id` (DBAs).
 
+## Dashboards and wall mode
+**Monitoring › Dashboards** holds boards of tiles on a 12-column grid.
+- **Tiles:** chart (any metric, 1 hour to a year), number (latest value with its last hour), database load, storage forecast, fleet hexagons, open alerts, problems, security, agents, and a note.
+- **Who sees them:** a dashboard is private to its owner or shared with everyone. Its owner, or a DBA for shared ones, changes it; anyone can make a copy.
+- **Wall mode:** full screen with large type and a clock. It refreshes every 30 seconds and rotates through the shared dashboards (30 seconds to 5 minutes each). Space pauses, the arrow keys step, and Esc leaves.
+
+## Hourly roll-ups
+Every hour Hex keeps each metric's average, low and high (`mon_points_hourly`), for a year by default (`rollupDays`, an admin setting, 30 to 1,100 days). Charts for 30 days, 90 days and a year read the roll-ups, so the raw readings can still be cleared after 14 days.
+
+## Config drift and security signals (Governance)
+Every 10 minutes the collector also reads:
+- **Settings:** 29 of them, such as work_mem, autovacuum, ssl and password_encryption.
+- **Roles:** with their privileges and memberships.
+- **The 200 largest tables:** live and dead rows, vacuum and analyze times, scans and transaction ID age.
+- **The 400 largest indexes:** with their scans.
+
+The agent reads the same.
+
+**Config drift** puts every database's settings side by side. A value that differs from most databases of the same role (primaries with primaries, replicas with replicas) is marked. When a setting changes between checks, Hex adds a *Config change* event to the charts.
+
+**Security signals:**
+- **Superusers:** a new superuser, or a role becoming one (critical).
+- **Roles:** a new role, a role gaining privileges, a role removed.
+- **Failed sign-ins:** 10 or more in an hour, from the database log through its agent. At most one signal every 6 hours per database.
+- **New client addresses:** the first connection from an address the database hasn't seen. The first day of monitoring learns the addresses.
+- **Settings:** a security setting turned off, such as TLS.
+
+Analysts and DBAs mark signals reviewed. Warnings and criticals are notified by the alert routes.
+
+**Security checks** show, per database:
+- TLS on
+- SCRAM rather than MD5
+- sign-ins logged
+- idle transactions time out
+- at most two superusers that can sign in
+- no expired passwords on sign-in roles
+
+Each failing check comes with the setting that fixes it. Unreviewed signals count towards the Governance tab's alert level.
+
+## Find and fix faster (Monitoring › Tuning)
+For one database. Analysts and DBAs only, since it shows query text.
+- **Index advisor:**
+  - *To add*, from the execution plans Hex holds: a full read of a big table filtered on columns becomes `CREATE INDEX CONCURRENTLY ON t (cols)`.
+  - Tables read mostly by full scans.
+  - *Unused* indexes: never used since statistics were reset, over 1 MB. Keys and unique indexes are never listed.
+  - *Duplicate* indexes: another index starts with the same columns.
+- **Vacuum and bloat:** dead-row share, last vacuum, transaction ID age and stale statistics per table, with a vacuum or analyze fix.
+- **Plan changes:** every hour Hex re-plans the 5 queries using the most time on each database it connects to directly (*Plan watch* job). When a plan's shape changes, it keeps both plans with the query's speed before and after. A plan change that made the query 1.5× slower or more is notified. Each change shows both plan trees and what the new plan does, in plain words.
+- **Deadlocks:** read from the log through an agent. Each one is drawn as who waited for whom, with each process's statement, plus the history and how often the same pattern repeats.
+- **Waits per query:** what each query waited on in the last 6 hours to 3 days against its own week before, from the load samples. A shift of more than 20 points is flagged.
+- **Dex tuning advice:** the query panel shows Dex's reading of the plan and the index to add. Dex's `tuning_advice` tool covers the same for chat.
+
+## Automate with Dex
+- **Runbooks** (Admin › Runbooks, DBAs edit):
+  - Each runbook holds steps for incidents on chosen metrics. Six come built in: blocked sessions, database down, replica lag, disk nearly full, connections nearly used up, and query got slower.
+  - They appear on matching open incidents, where analysts and DBAs tick steps off; each tick goes on the incident's timeline.
+  - A step can offer a fix.
+- **Fixes with approval** (Monitoring › Fixes):
+  - **Kinds:** cancel a query, end a session, refresh statistics, vacuum a table, create an index concurrently, drop an index concurrently, rebuild an index.
+  - **Asking:** an analyst or DBA asks for a fix from a runbook step, the Sessions tab (the session at the head of a blocking chain), the Tuning pages or the query panel.
+  - **Safe SQL:** Hex builds the SQL itself from strict names (whole-number process IDs, plain identifiers), so nothing else can be run this way.
+  - **Approval:** a DBA **other than the person who asked** approves or turns it down, with a note.
+  - **Running:** Hex runs it with the database's separate **fix login** (Monitored databases › Change › Fix login), never the read-only monitoring login. On agent databases, the agent runs it with `fixUrl` from its config. With neither, it waits for someone to run it by hand and mark it done.
+- **Alert routing** (Admin › Alert routing):
+  - Each database can have an **owner group**: a user group.
+  - **Routes** send alerts of a minimum severity, on any database or one, to the owner group or a named group, optionally adding every DBA. The defaults: owners hear warnings and worse, and DBAs hear everything critical.
+  - If no route matches, every DBA is told.
+  - Each person then narrows it for themselves under **Configure › Alerts and digest**: the lowest severity they hear about, and databases they mute.
+  - Incidents, security signals and slower plans all go through routing. A preview shows who would hear about a given database and severity.
+- **Dex daily digest:**
+  - Turned on per person in Configure, with the hour, in Hex's time zone.
+  - It covers the overview, what changed in the last day, open problems, slower queries (if the person's role shows query text), storage filling within 90 days, agents not reporting or out of date, and the day's security signals. Each person's digest reads Hex as that person.
+  - It's kept under Configure › Daily digests and announced in notifications. **Send me one now** makes one at any time.
+- **Dex incident write-ups:**
+  - **When:** each resolved problem gets a write-up within the hour (*Dex incident write-ups* job), or when its page is first opened. An open problem shows a live draft.
+  - **Sections:** summary, impact, timeline (incidents, deploys and changes, notes, fixes, runbook steps), root cause, how it ended, and follow-ups (repeats in the last 7 days, the deploy before it, runbook steps not done).
+  - **Editing:** analysts and DBAs edit it or write it again.
+- **Dex in Teams and Slack** (Admin › Teams and Slack to set up; Configure › Dex in Teams and Slack to link):
+  - **Slack:** a slash command, `/dex <question>`, checked with `SLACK_SIGNING_SECRET`. The signature must match and be under 5 minutes old.
+  - **Teams:** an outgoing webhook, `@Dex <question>`, checked with `TEAMS_WEBHOOK_SECRET` (an HMAC of the message).
+  - **Linking:** each person links once with a one-time code (`link CODE`). Dex then answers as them and only reads.
+  - Alert cards in Teams and Slack wait on the notification-channel decision.
+
 ## Hex agents
 An agent is a small Node.js program (`agent/`) that runs inside a network Hex can't reach. It only connects out, to Hex over HTTPS, so nothing has to be opened inward.
 - **Each round** (its `interval`, 60 s by default), it checks each database in its config file with the same collector Hex uses directly. Then it measures its own server (CPU, memory, disk, load) and sends everything to Hex.
@@ -69,9 +162,16 @@ An agent is a small Node.js program (`agent/`) that runs inside a network Hex ca
 ## Sample data
 **Monitored databases › Sample monitoring data** (admins) adds five pretend PostgreSQL databases: orders-prod with its orders-replica, billing-pg, Axis app (sample) and inventory-pg.
 - **History:** a week of readings (15-minute steps, then every minute for the last day), learned baselines, and three days of incidents and problems replayed from the scripted trouble. They also come with storage limits and a few events.
+- **Wave 4 and after:** 90 days of hourly history and three dashboards (NOC overview, Orders team, Alex's watchlist).
+  - **Drift:** billing-pg's work_mem, inventory-pg with autovacuum and TLS off, Axis app on MD5.
+  - **Security:** a superuser temp_admin on billing-pg, the scanner's daily burst of failed sign-ins, a new client on orders-prod.
+  - **Tuning:** an unused 4 GB and a duplicate index on orders-prod, a missing invoices index, bloated tables, the payments lookup's plan change after the deploy, and orders-prod's deadlocks drawn from its log.
+  - **Owners:** Orders team, Billing team and Warehouse IT own their databases.
+  - **Fixes:** one waiting for approval, one done, one turned down.
+  - **Also:** write-ups for every resolved problem, and Alex's 7 AM digest.
 - **Agents:** orders-prod, orders-replica and inventory-pg are checked through sample agents (orders-db01, orders-db02, warehouse-01). These come with server readings and logs: lock timeouts, a deadlock and the archiving batch's slow updates on orders-prod, recovery conflicts on the replica, and a warehouse scanner failing to sign in to inventory-pg. The warehouse server's disk is over 90%, so its incident is already open. warehouse-01 runs an older agent version. A fourth agent, plant-historian, stopped reporting two days ago, and its config names two databases Hex doesn't monitor.
 - **Live:** after loading, the simulator checks them every minute like real databases. orders-prod has a lock storm at :10 every third hour (UTC), and its replica falls behind during it. billing-pg has a slow full-table read at :35 every fourth hour, and its payments query is 2.7× slower since a deploy 20 hours ago.
-- **Notifications:** samples send none and are marked "Sample". **Remove sample data** takes away everything they added, including the orders-prod and billing-pg rows in Databases and two pipelines.
+- **Notifications:** samples send none and are marked "Sample". **Remove sample data** takes away everything they added (dashboards, owner groups and history included), including the orders-prod and billing-pg rows in Databases and two pipelines.
 - **New installs:** with `LOAD_DEMO_DATA=true`, the samples load by themselves on the first start.
 - The simulator is in `server/src/monitor/sample.js`.
 
@@ -101,6 +201,9 @@ The silver hexagon in the top bar opens **Dex**, Hex's assistant. Ask in plain w
 | Hex agents: see them and what they do | ✓ | ✓ | ✓ |
 | Add agents, new tokens, switch off or remove, download | | | ✓ |
 | Ask Dex (it sees what you see) | ✓ | ✓ | ✓ |
+| Dashboards: make your own, share them | ✓ | ✓ | ✓ |
+| Tuning; ask for fixes; tick runbook steps; review security signals; edit write-ups | | ✓ | ✓ |
+| Approve fixes (not your own); runbooks; alert routing; Teams and Slack setup; change shared dashboards | | | ✓ |
 | Acknowledge incidents, add notes | | ✓ | ✓ |
 | Resolve and assign incidents; add or change databases and rules; check now | | | ✓ |
 | How long readings are kept | | | admins |
@@ -143,4 +246,5 @@ Today, opened critical and warning incidents, and cleared critical incidents, go
 - `web/src/pages/hex/Monitor.jsx`, `Problems.jsx`, `Topology.jsx`, and `charts.jsx` (line charts with normal bands, the load chart, sparklines and the plan tree).
 - `server/src/modules/generated/hex/migrations/003_insights.sql`: load samples, baselines, problems, query history and the anomaly rules.
 - `server/src/monitor/agents.js`: the agent API (`/api/agent/*`), agent admin, host readings and logs. `agent/`: the agent itself.
-- Tests: `server/test/04-monitor.test.js`, `05-insights.test.js`, `06-sample.test.js`, `07-agent.test.js` (the real agent end to end against a real PostgreSQL) and `08-dex.test.js`. The test database monitors itself through a real `hex_monitor` login.
+- Wave 4 and after: `governance.js` (drift, security, deadlocks from logs), `tuning.js` (index advisor, plans, vacuum, waits), `rollups.js`, `automate.js` (routing, runbooks, fixes, digests, write-ups), `wave4-routes.js`, `sample-wave4.js`; `server/src/dex/chat.js` (Teams and Slack); migration `007_wave4.sql`. Web: `pages/hex/Dashboards.jsx`, `Tuning.jsx`, `Govern.jsx`, `Automate.jsx`, `Configure.jsx`.
+- Tests: `server/test/04-monitor.test.js`, `05-insights.test.js`, `06-sample.test.js`, `07-agent.test.js` (the real agent end to end against a real PostgreSQL, fixes included), `08-dex.test.js` and `09-wave4.test.js`. The test database monitors itself through a real `hex_monitor` login.

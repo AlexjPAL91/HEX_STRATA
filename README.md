@@ -6,7 +6,7 @@ Built from Axis's Hex module (Node 22, Fastify 5, PostgreSQL 16, React 18 with V
 
 ## Monitoring
 
-PostgreSQL is monitored today, directly or through a **Hex agent** (`agent/`) that also reads the server and the database logs. **Dex**, the assistant behind the silver hexagon, answers questions about the databases from live Hex data; set `ANTHROPIC_API_KEY` to have Claude write its answers. SQL Server, Oracle, MySQL, MongoDB and Snowflake come next. See [docs/MONITORING.md](docs/MONITORING.md).
+PostgreSQL is monitored today, directly or through a **Hex agent** (`agent/`) that also reads the server and the database logs. **Dex**, the assistant behind the silver hexagon, answers questions about the databases from live Hex data; set `ANTHROPIC_API_KEY` to have Claude write its answers. Also built: dashboards with a wall mode, a year of hourly history, config drift, security signals, tuning (index advisor, plan changes, deadlocks, vacuum and bloat, waits per query), runbooks, fixes that need a second person's approval, alert routing by owner, Dex's daily digest and incident write-ups, and Dex in Teams and Slack. SQL Server, Oracle, MySQL, MongoDB and Snowflake come next. See [docs/MONITORING.md](docs/MONITORING.md).
 
 ## Getting around
 All the navigation runs across the top, with no sidebar.

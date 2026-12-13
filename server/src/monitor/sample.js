@@ -226,7 +226,7 @@ function sampleLogs(name, p, t, stepSec, ev) {
   } else if (name === 'inventory-pg') {
     // a scanner with an expired password retries every few minutes during the warehouse day
     const burst = new Date(t).getUTCHours() === 14 && new Date(t).getUTCMinutes() < 15 ? 2 : 0; // once a day, after the scanners' shift change
-    for (let i = times(0.25 * busy + burst, 1); i-- > 0;) add(1 + i, 'FATAL', 'password authentication failed for user "scanner_ro"', { detail: 'DETAIL: Connection matched pg_hba.conf line 98: "host all all 10.0.9.0/24 scram-sha-256"', user: 'scanner_ro', app: 'warehouse-scanner' });
+    for (let i = times(0.12 * busy + burst, 1); i-- > 0;) add(1 + i, 'FATAL', 'password authentication failed for user "scanner_ro"', { detail: 'DETAIL: Connection matched pg_hba.conf line 98: "host all all 10.0.9.0/24 scram-sha-256"', user: 'scanner_ro', app: 'warehouse-scanner' });
     for (let i = times(0.01, 2); i-- > 0;) add(20 + i, 'LOG', 'temporary file: path "base/pgsql_tmp/pgsql_tmp4120.3", size 412385280', { user: 'inventory_sync', app: 'inventory-sync' });
   }
   return out;

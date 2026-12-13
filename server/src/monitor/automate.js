@@ -116,7 +116,7 @@ export async function buildWriteup(problemId) {
   const name = (i) => METRICS[i.metric]?.name || i.metric;
   const L = [];
   L.push('## Summary');
-  L.push(`**${p.target}** had **${bare(p.title)}** for ${fmtDur(mins * 60)}, from ${when(p.opened_at)}${p.resolved_at ? ` to ${clock(p.resolved_at)}` : ' (still open)'}. ${incs.length} ${incs.length === 1 ? 'alert' : 'alerts'} fired together; the likely cause was **${bare(root.title)}**${p.cause ? ` — ${p.cause}` : ''}.`);
+  L.push(`**${p.target}** had **${bare(p.title)}** for ${fmtDur(mins * 60)}, from ${when(p.opened_at)}${p.resolved_at ? ` to ${clock(p.resolved_at)}` : ' (still open)'}. ${incs.length} ${incs.length === 1 ? 'alert' : 'alerts'} fired together; the likely cause was **${bare(root.title)}**${p.cause ? ` — ${p.cause.replace(/\.+$/, '')}` : ''}.`);
   L.push('## Impact');
   for (const i of incs.slice(0, 6)) L.push(`- ${name(i)} reached ${fmt(i.metric, i.peak ?? i.value)}${i.threshold != null && i.kind !== 'baseline' ? ` (alert at ${fmt(i.metric, i.threshold)})` : ''}, for ${fmtDur(Math.max(60, Math.round((new Date(i.resolved_at || end) - new Date(i.opened_at)) / 1000)))}.`);
   L.push('## Timeline');

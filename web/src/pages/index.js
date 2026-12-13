@@ -15,6 +15,11 @@ import { MonitorHome, MonitorDatabase, MonitorIncidents, MonitorRules, MonitorTa
 import { MonitorProblems } from './hex/Problems.jsx';
 import { MonitorTopology } from './hex/Topology.jsx';
 import { MonitorAgents } from './hex/Agents.jsx';
+import { MonitorDashboards } from './hex/Dashboards.jsx';
+import { MonitorTuning } from './hex/Tuning.jsx';
+import { MonitorDrift, MonitorSecurity } from './hex/Govern.jsx';
+import { MonitorFixes, MonitorRunbooks, MonitorRouting, MonitorChatApps } from './hex/Automate.jsx';
+import { ConfigAlerts, ConfigDigest, ConfigDexChat } from './hex/Configure.jsx';
 
 // Page components named in module manifests ("component": "StrataMap")
-export const PAGES = { Notifications, Microsoft, Preferences, Control, Users, Groups, Activity, Modules, Provisioning, Reports, ReportBuilder, Scheduler, ReportRuns, Import, ImportFormats, ModuleHome, Automations, Workflows, Forms, StrataMap, StrataBedrock, StrataHealth, StrataChecks, StrataJobs, StrataLook, MonitorHome, MonitorDatabase, MonitorIncidents, MonitorRules, MonitorTargets, MonitorProblems, MonitorTopology, MonitorAgents };
+export const PAGES = { Notifications, Microsoft, Preferences, Control, Users, Groups, Activity, Modules, Provisioning, Reports, ReportBuilder, Scheduler, ReportRuns, Import, ImportFormats, ModuleHome, Automations, Workflows, Forms, StrataMap, StrataBedrock, StrataHealth, StrataChecks, StrataJobs, StrataLook, MonitorHome, MonitorDatabase, MonitorIncidents, MonitorRules, MonitorTargets, MonitorProblems, MonitorTopology, MonitorAgents, MonitorDashboards, MonitorTuning, MonitorDrift, MonitorSecurity, MonitorFixes, MonitorRunbooks, MonitorRouting, MonitorChatApps, ConfigAlerts, ConfigDigest, ConfigDexChat };

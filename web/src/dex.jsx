@@ -23,8 +23,12 @@ export function DexMark({ size = 24 }) {
 }
 
 /** A silver hexagon with a slow shimmer passing over it, and the Dex mark inside. */
+/** Open Dex from anywhere and ask it something: askDex('Explain incident 12'). */
+export const askDex = (question) => window.dispatchEvent(new CustomEvent('hex:dex-ask', { detail: { question } }));
+
 export function DexButton() {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), [pending, setPending] = useState(null);
+  useEffect(() => { const h = (e) => { setPending(e.detail.question); setOpen(true); }; window.addEventListener('hex:dex-ask', h); return () => window.removeEventListener('hex:dex-ask', h); }, []);
   const g = useId().replace(/:/g, '');
   useEffect(() => { if (!open) return; const k = (e) => { if (e.key === 'Escape') setOpen(false); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [open]);
   const hex = '22,1 42,12.5 42,35.5 22,47 2,35.5 2,12.5';
@@ -49,7 +53,7 @@ export function DexButton() {
         </svg>
         <span className="dex-mark"><DexMark size={16} /></span>
       </button>
-      {open && <DexPanel onClose={() => setOpen(false)} />}
+      {open && <DexPanel onClose={() => setOpen(false)} pending={pending} onAsked={() => setPending(null)} />}
     </div>
   );
 }
@@ -72,7 +76,7 @@ function suggestionsFor(place) {
 /** Dex's answers use a little Markdown: paragraphs, "- " bullets, **bold**, `code`, _italics_ and [links](/hex/…). Built as elements, never as HTML. */
 function Inline({ text, onNav }) {
   const out = [];
-  const re = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((\/[^)\s]*)\)|_([^_]+)_/g;
+  const re = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((\/[^)\s]*)\)|(?<![\w])_([^_\n]+)_(?![\w])/g;
   let last = 0, m, k = 0;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
@@ -88,16 +92,18 @@ function Inline({ text, onNav }) {
 export function DexText({ text, onNav }) {
   const blocks = [];
   for (const line of String(text).split('\n')) {
-    const b = line.match(/^\s*[-*]\s+(.*)$/);
+    const b = line.match(/^\s*[-*]\s+(.*)$/), h = line.match(/^(#{1,3})\s+(.*)$/);
     const last = blocks[blocks.length - 1];
-    if (b) { if (last?.type === 'ul') last.items.push(b[1]); else blocks.push({ type: 'ul', items: [b[1]] }); }
+    if (h) blocks.push({ type: `h${h[1].length}`, text: h[2] });
+    else if (b) { if (last?.type === 'ul') last.items.push(b[1]); else blocks.push({ type: 'ul', items: [b[1]] }); }
     else if (line.trim()) blocks.push({ type: 'p', text: line });
   }
-  return <div className="dex-text">{blocks.map((b, i) => b.type === 'ul' ? <ul key={i}>{b.items.map((t, j) => <li key={j}><Inline text={t} onNav={onNav} /></li>)}</ul> : <p key={i}><Inline text={b.text} onNav={onNav} /></p>)}</div>;
+  const H = { h1: 'h3', h2: 'h4', h3: 'h5' };
+  return <div className="dex-text">{blocks.map((b, i) => H[b.type] ? (() => { const T = H[b.type]; return <T key={i}><Inline text={b.text} onNav={onNav} /></T>; })() : b.type === 'ul' ? <ul key={i}>{b.items.map((t, j) => <li key={j}><Inline text={t} onNav={onNav} /></li>)}</ul> : <p key={i}><Inline text={b.text} onNav={onNav} /></p>)}</div>;
 }
 
 const KEY = 'hex.dexConversation';
-function DexPanel({ onClose }) {
+function DexPanel({ onClose, pending, onAsked }) {
   const place = usePlace();
   const [status, setStatus] = useState(null);
   const [convId, setConvId] = useState(() => { try { return Number(sessionStorage.getItem(KEY)) || null; } catch { return null; } });
@@ -108,13 +114,15 @@ function DexPanel({ onClose }) {
   useEffect(() => { try { if (convId) sessionStorage.setItem(KEY, String(convId)); else sessionStorage.removeItem(KEY); } catch { /* private mode */ } }, [convId]);
   useEffect(() => { if (!convId || msgs.length) return; api.get(`/api/dex/conversations/${convId}`).then((c) => setMsgs(c.messages)).catch(() => setConvId(null)); }, [convId]);
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [msgs, busy]);
-  const ask = async (q) => {
+  // a question sent from a button elsewhere in Hex starts a new conversation
+  useEffect(() => { if (pending) { onAsked(); setConvId(null); setMsgs([]); setTimeout(() => ask(pending, true), 0); } }, [pending]);
+  const ask = async (q, fresh = false) => {
     const message = (q ?? text).trim();
     if (!message || busy) return;
     setText(''); setErr(null); setBusy(true);
     setMsgs((m) => [...m, { id: `u${Date.now()}`, role: 'user', text: message }]);
     try {
-      const r = await api.post('/api/dex/ask', { conversationId: convId, message, context: { page: place.page, targetId: place.targetId } });
+      const r = await api.post('/api/dex/ask', { conversationId: fresh ? null : convId, message, context: { page: place.page, targetId: place.targetId } });
       setConvId(r.conversationId); setMsgs((m) => [...m, r.message]);
     } catch (e) { setErr(e.message); }
     setBusy(false); input.current?.focus();

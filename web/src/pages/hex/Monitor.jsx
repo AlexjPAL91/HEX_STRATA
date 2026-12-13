@@ -8,6 +8,8 @@ import { dateTime, when } from '../../format.js';
 import { LineChart, Spark, fmtUnit, LoadChart, WaitLegend, PlanTree, WAIT_COLOURS, Gauge, LatencyHeatmap, CapacityChart, IncidentCalendar, EventLegend, EVENT_KINDS } from './charts.jsx';
 import { HexGrid, FleetHeatmap } from './Fleet.jsx';
 import { LogsTab } from './Agents.jsx';
+import { RunbookPanel, FixButton } from './Automate.jsx';
+import { askDex, DexText } from '../../dex.jsx';
 
 export const STATUS = { ok: ['good', 'Up'], warning: ['warn', 'Alert open'], critical: ['bad', 'Critical alert'], down: ['bad', 'Down'], paused: ['neutral', 'Paused'], unknown: ['neutral', 'Waiting for first check'] };
 const SEV = { critical: ['bad', 'Critical'], warning: ['warn', 'Warning'], info: ['info', 'Info'] };
@@ -177,6 +179,7 @@ export function MonitorDatabase() {
     <>
       <Hero eyebrow={`Hex · ${meta.engines.find((e) => e.id === T.engine)?.name || T.engine}${d.estate ? ` · ${d.estate.where}` : ''}`} title={[T.name, '']} sub={d.estate?.runs || (T.host ? `${T.host}${T.port ? ':' + T.port : ''} / ${T.dbname}` : '')}>
         {dba && <button className="btn" onClick={check} disabled={busy}><Icon name="refresh" size={16} />{busy ? 'Checking…' : 'Check now'}</button>}
+        {deep && <Link className="btn" to={`/hex/tuning?db=${T.id}`}><Icon name="wrench" size={16} />Tuning</Link>}
         {d.estate && <Link className="btn" to={`/hex/dbEstate/${d.estate.id}`}>Estate record</Link>}
         {dba && <Link className="btn" to={`/hex/monTargets?edit=${T.id}`}>Settings</Link>}
       </Hero>
@@ -384,6 +387,7 @@ function QueryDetail({ id, q }) {
   const getPlan = async () => { setBusy(true); try { const r = await api.post(`/api/monitor/targets/${id}/queries/${encodeURIComponent(q.id)}/plan`); setPlan(r); if (r.ok) reload(); } catch (e) { setPlan({ ok: false, error: e.message }); } setBusy(false); };
   if (!d) return <Loading />;
   const shownPlan = plan?.ok ? plan.plan : d.plan;
+  const [adv] = useLoad(() => (shownPlan ? api.get(`/api/monitor/targets/${id}/queries/${encodeURIComponent(q.id)}/advice`) : Promise.resolve(null)), [id, q.id, !!shownPlan, plan?.planAt]);
   return (
     <div className="hx-qd" onClick={(e) => e.stopPropagation()}>
       <div className="hx-qd-head"><Tabs label="Period" value={range} onChange={setRange} items={['24h', '7d', '14d'].map((r) => ({ id: r, name: r }))} />
@@ -398,6 +402,8 @@ function QueryDetail({ id, q }) {
       <div className="hx-qd-head"><strong>Execution plan</strong>{d.planAt && <span className="muted">captured {dateTime(plan?.planAt || d.planAt)}</span>}
         <button className="btn small" onClick={getPlan} disabled={busy}>{busy ? 'Asking the database…' : shownPlan ? 'Capture again' : 'Show the plan'}</button></div>
       {plan && !plan.ok && <Notice kind="error">{plan.error}</Notice>}
+      {adv?.advice?.length > 0 && <div className="tn-advice"><div className="ag-label">Dex’s reading of the plan</div><DexText text={adv.advice.map((a) => `- ${a}`).join('\n')} />
+        {adv.indexes.map((ix) => <div key={ix.sql} className="tabs" style={{ marginTop: 6 }}><code>{ix.sql}</code><FixButton targetId={id} preset={{ kind: 'create_index', params: { table: ix.table, columns: ix.columns }, reason: `Index advisor, for: ${d.query.slice(0, 160)}` }} label="Ask to create it" /></div>)}</div>}
       {shownPlan ? <PlanTree plan={shownPlan} /> : <span className="muted" style={{ fontSize: 12 }}>Hex asks PostgreSQL how it would run this query, without running it. Bars show where the estimated cost is; a big table read in full is flagged.</span>}
     </div>
   );
@@ -415,10 +421,11 @@ function Sessions({ id }) {
   return (
     <>
       {L && (L.blocked.length > 0 ? <Card title="Blocking" sub={`${L.blocked.length} ${L.blocked.length === 1 ? 'session is' : 'sessions are'} waiting on locks`} end={<Taken at={l.at} />}>
-        <div className="table-wrap"><table className="data"><thead><tr><th>Holding the lock</th><th>User · app</th><th>State</th><th className="num">Transaction open</th><th className="num">Blocking</th><th>Its last query</th></tr></thead>
+        <div className="table-wrap"><table className="data"><thead><tr><th>Holding the lock</th><th>User · app</th><th>State</th><th className="num">Transaction open</th><th className="num">Blocking</th><th>Its last query</th><th><span className="sr-only">Fix</span></th></tr></thead>
           <tbody>{L.blockers.map((b) => <tr key={b.pid}><td><strong className="mono">{b.pid}</strong>{b.root && <span className="pill bad" style={{ marginLeft: 6 }}>Head of the chain</span>}</td><td>{b.user}{b.app ? ` · ${b.app}` : ''}</td><td>{b.state}</td>
-            <td className="num">{sec(b.xactSec)}</td><td className="num">{b.blocking}</td><td style={{ maxWidth: 420 }}><code className="hx-sql">{b.query}</code></td></tr>)}</tbody></table></div>
-        <span className="muted" style={{ fontSize: 12 }}>The session at the head of the chain is the one to look at: ending it (pg_terminate_backend) frees everyone behind it. Hex’s monitoring login can’t do that; a DBA does it on the database.</span>
+            <td className="num">{sec(b.xactSec)}</td><td className="num">{b.blocking}</td><td style={{ maxWidth: 420 }}><code className="hx-sql">{b.query}</code></td>
+            <td style={{ whiteSpace: 'nowrap' }}>{b.root && <FixButton targetId={id} preset={{ kind: b.state === 'active' ? 'cancel_query' : 'end_session', params: { pid: b.pid }, reason: `Session ${b.pid} (${b.user}${b.app ? ` · ${b.app}` : ''}) is blocking ${b.blocking} sessions.` }} label={b.state === 'active' ? 'Ask to cancel' : 'Ask to end'} />}</td></tr>)}</tbody></table></div>
+        <span className="muted" style={{ fontSize: 12 }}>The session at the head of the chain is the one to look at: ending it (pg_terminate_backend) frees everyone behind it. Hex’s monitoring login can’t do that: ask for the fix, and a DBA approves it.</span>
       </Card> : <Notice kind="ok">No session is waiting on another session’s locks.</Notice>)}
       <Card title="Sessions" sub={`${r.data?.total ?? 0} client connections`} end={<span className="tabs"><Taken at={r.at} />
         <Tabs label="Show" value={f} onChange={setF} items={[{ id: 'active', name: 'Running' }, { id: 'idle_tx', name: 'Idle in transaction' }, { id: 'blocked', name: 'Waiting on locks' }, { id: 'all', name: 'All' }]} />
@@ -535,6 +542,7 @@ function IncidentDetail({ id }) {
     <>
       <Hero eyebrow={`Hex · Incident ${i.id}`} title={[i.title, '']} sub={i.rule?.note || ''}>
         <Link className="btn" to={`/hex/monDb/${i.target.id}`}><Icon name="pulse" size={16} />{i.target.name}</Link>
+        <button className="btn" onClick={() => askDex(`What's wrong on ${i.target.name}?`)}><Icon name="spark" size={16} />Ask Dex</button>
         {canAct && i.status === 'open' && <button className="btn primary" onClick={() => act('ack', { note })}>Acknowledge</button>}
         {dba && i.status !== 'resolved' && <button className="btn" onClick={() => act('resolve', { note })}>Resolve</button>}
       </Hero>
@@ -543,10 +551,11 @@ function IncidentDetail({ id }) {
         <span className="muted">Opened {dateTime(i.openedAt)} · {i.status === 'resolved' ? `lasted ${dur(i.openedAt, i.resolved.at)}, ${i.resolved.auto ? 'cleared by itself' : `resolved by ${i.resolved.by}`}` : `going for ${dur(i.openedAt)}`}</span></div>
       {i.problemId && <Notice>Part of <Link className="link" to={`/hex/problems/${i.problemId}`}>problem {i.problemId}</Link>, with the incidents that opened around it and their likely root cause.</Notice>}
       {i.evidence?.text && <section className={`hx-rootcard sev-${i.severity}`}><div className="hx-rootcard-k">WHAT HEX SAW WHEN IT OPENED</div><p>{i.evidence.text}</p>{i.evidence.query && <pre className="hx-code">{i.evidence.query}</pre>}</section>}
+      {i.status !== 'resolved' && <RunbookPanel incident={i} canAct={canAct} />}
       <Stats items={[{ k: 'METRIC', v: i.metricName, s: i.rule ? `Rule: ${i.rule.text}` : 'Rule since removed' }, { k: i.status === 'resolved' ? 'LAST READING' : 'NOW', v: i.valueText, s: `Last breaching ${ago(i.lastSeen)}` },
         { k: 'WORST', v: i.peakText, s: i.normalText ? `normal then: ${i.normalText}` : 'while it was open' }, { k: 'WHO HAS IT', v: i.assigned?.name || i.ack?.by || 'No one yet', s: i.ack ? `Acknowledged ${ago(i.ack.at)}` : 'Not acknowledged' }]} />
       <Card title={i.metricName} sub="From an hour before it opened to an hour after it closed">
-        <LineChart points={r.points} from={r.from} to={r.to} step={60} unit={unit} threshold={i.kind !== 'baseline' && i.rule && i.rule.op.startsWith('>') ? i.threshold : null} band={i.normal ? [[r.from, i.normal.lo, i.normal.hi], [r.to, i.normal.lo, i.normal.hi]] : null} label={i.metricName} height={200} />
+        <LineChart points={r.points} from={r.from} to={r.to} step={60} unit={unit} threshold={i.kind !== 'baseline' && i.rule && i.rule.op.startsWith('>') ? i.threshold : null} band={i.normal ? [[r.from, i.normal.lo, i.normal.hi], [r.to, i.normal.lo, i.normal.hi]] : null} label={i.metricName} height={200} max={i.metric.endsWith('_pct') && i.metric !== 'xid_age_pct' ? 100 : null} />
       </Card>
       <div className="grid2">
         <Card title="Timeline">
@@ -671,6 +680,21 @@ export function MonitorTargets({ page }) {
   );
 }
 
+/** A second login, allowed to make approved fixes; the monitoring login stays read-only. */
+function FixLogin({ t }) {
+  const [f, setF] = useState({ username: t.fixUsername || '', password: '' }), [msg, setMsg] = useState(null);
+  const save = async () => { try { await api.put(`/api/monitor/targets/${t.id}/fix-login`, { username: f.username, password: f.password || undefined }); setMsg(['ok', f.username ? 'Saved. Approved fixes now run with this login.' : 'Removed. Approved fixes are left to run by hand.']); setF({ ...f, password: '' }); } catch (e) { setMsg(['error', e.message]); } };
+  return (
+    <details className="fx-login"><summary>Fix login (optional){t.fixUsername ? `: ${t.fixUsername}` : ''}</summary>
+      <p className="muted" style={{ fontSize: 13 }}>Used only to run fixes a DBA has approved (cancel a query, vacuum, create an index…). Without one, approved fixes are left for someone to run by hand. Give it only the rights those fixes need.</p>
+      <div className="hx-form"><Field label="Login"><input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoComplete="off" /></Field>
+        <Field label="Password" hint={t.fixUsername ? 'Leave empty to keep the saved one' : 'Encrypted when saved'}><input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></Field></div>
+      {msg && <Notice kind={msg[0]}>{msg[1]}</Notice>}
+      <button className="btn small" onClick={save}>Save the fix login</button>
+    </details>
+  );
+}
+
 function TargetForm({ start, meta, onDone, onCancel }) {
   const [t, setT] = useState(start);
   const [test, setTest] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
@@ -706,6 +730,7 @@ function TargetForm({ start, meta, onDone, onCancel }) {
           <Field label="Check every"><select value={t.interval} onChange={set('interval')}>{[15, 30, 60, 120, 300, 600, 900].map((s) => <option key={s} value={s}>{s >= 60 ? `${s / 60} min` : `${s} s`}</option>)}</select></Field>
         </div>
         <label className="hx-check"><input type="checkbox" checked={t.enabled} onChange={set('enabled')} /> Checking is on</label>
+        {t.id && !viaAgent && <FixLogin t={t} />}
         {!eng?.ready && <Notice>{eng?.name} monitoring is coming in a later release. You can add it now; Hex will start checking once it’s built.</Notice>}
         {test && <Notice kind={test.ok ? 'ok' : 'error'}>{test.ok ? `Connected in ${test.took} ms · ${test.version} · ${test.role}${test.topQueries ? ' · top queries on' : ' · top queries off (see the setup script)'}` : `Couldn’t connect: ${test.error}`}</Notice>}
         {msg && <Notice kind="error">{msg}</Notice>}

@@ -21,7 +21,7 @@ export default async function wave4Routes(app, { member, analyst, dba }) {
   const shapeDash = (d, req) => ({ id: d.id, name: d.name, shared: d.shared, sample: d.sample, tiles: d.tiles, owner: d.owner_id ? { id: d.owner_id, name: d.owner } : null,
     mine: d.owner_id === req.user.id, canEdit: d.owner_id === req.user.id || (d.shared && req.hexRole === 'dba'), updatedAt: d.updated_at });
   const visible = 'SELECT d.*, u.name AS owner FROM dash_dashboards d LEFT JOIN users u ON u.id = d.owner_id WHERE (d.shared OR d.owner_id = $1)';
-  app.get('/api/dashboards', { preHandler: member }, async (req) => (await many(`${visible} ORDER BY d.shared, d.name`, [req.user.id])).map((d) => shapeDash(d, req)));
+  app.get('/api/dashboards', { preHandler: member }, async (req) => (await many(`${visible} ORDER BY d.shared DESC, d.name`, [req.user.id])).map((d) => shapeDash(d, req)));
   app.get('/api/dashboards/:id', { preHandler: member }, async (req) => {
     const d = await one(`${visible} AND d.id = $2`, [req.user.id, id(req)]);
     if (!d) throw notFound('There’s no dashboard with that number, or it isn’t shared with you.');
@@ -206,9 +206,9 @@ export default async function wave4Routes(app, { member, analyst, dba }) {
   });
 
   /* ---------- Dex digests and write-ups ---------- */
-  app.get('/api/dex/digests', { preHandler: member }, async (req) => many('SELECT id, day, at FROM dex_digests WHERE user_id = $1 ORDER BY day DESC LIMIT 60', [req.user.id]));
+  app.get('/api/dex/digests', { preHandler: member }, async (req) => many("SELECT id, to_char(day, 'YYYY-MM-DD') AS day, at FROM dex_digests WHERE user_id = $1 ORDER BY day DESC LIMIT 60", [req.user.id]));
   app.get('/api/dex/digests/:id', { preHandler: member }, async (req) => {
-    const d = await one('SELECT * FROM dex_digests WHERE id = $1 AND user_id = $2', [id(req), req.user.id]);
+    const d = await one("SELECT *, to_char(day, 'YYYY-MM-DD') AS day FROM dex_digests WHERE id = $1 AND user_id = $2", [id(req), req.user.id]);
     if (!d) throw notFound();
     return { id: d.id, day: d.day, at: d.at, text: d.text, links: d.data.links || [], tools: d.data.tools || [] };
   });

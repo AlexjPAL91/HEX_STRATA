@@ -87,14 +87,19 @@ export async function loadWave4(targets, now, made, log = () => {}) {
   log('sample hourly history');
   for (const [t, name, p] of targets) {
     const rows = [];
-    for (let x = now - 90 * 86400e3; x < now - 7 * 86400e3; x += 2 * 3600e3) {
-      const r = simulate(name, p, x, 3600), hour = new Date(Math.floor(x / 3600e3) * 3600e3);
-      for (const [m, v] of Object.entries({ ...r.metrics, response_ms: r.responseMs })) if (v !== null && v !== undefined && Number.isFinite(v)) rows.push([t.id, m, hour, v]);
+    // each kept hour is twelve readings 5 minutes apart, so the scripted trouble lands in the averages as it does in real readings
+    for (let h = Math.floor((now - 90 * 86400e3) / 3600e3) * 3600e3; h < now - 7 * 86400e3; h += 2 * 3600e3) {
+      const acc = {};
+      for (let k = 0; k < 12; k++) {
+        const r = simulate(name, p, h + k * 300e3, 300);
+        for (const [m, v] of Object.entries({ ...r.metrics, response_ms: r.responseMs })) if (v !== null && v !== undefined && Number.isFinite(v)) { const a = (acc[m] ||= [0, Infinity, -Infinity, 0]); a[0] += v; a[1] = Math.min(a[1], v); a[2] = Math.max(a[2], v); a[3]++; }
+      }
+      for (const [m, a] of Object.entries(acc)) rows.push([t.id, m, new Date(h), a[0] / a[3], a[1], a[2], a[3] * 5]);
     }
     for (let i = 0; i < rows.length; i += 20000) {
       const c = rows.slice(i, i + 20000);
-      await q(`INSERT INTO mon_points_hourly (target_id, metric, hour, avg, min, max, n) SELECT a, b, c, d, d * 0.9, d * 1.1, 60 FROM unnest($1::int[], $2::text[], $3::timestamptz[], $4::float8[]) AS x(a, b, c, d) ON CONFLICT DO NOTHING`,
-        [c.map((r) => r[0]), c.map((r) => r[1]), c.map((r) => r[2]), c.map((r) => r[3])]);
+      await q(`INSERT INTO mon_points_hourly (target_id, metric, hour, avg, min, max, n) SELECT * FROM unnest($1::int[], $2::text[], $3::timestamptz[], $4::float8[], $5::float8[], $6::float8[], $7::int[]) ON CONFLICT DO NOTHING`,
+        [c.map((r) => r[0]), c.map((r) => r[1]), c.map((r) => r[2]), c.map((r) => r[3]), c.map((r) => r[4]), c.map((r) => r[5]), c.map((r) => r[6])]);
     }
   }
   const { rollUp } = await import('./rollups.js');
