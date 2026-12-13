@@ -91,6 +91,8 @@ export function StrataLook({ page }) {
           <Choice label="Light or dark, unless someone picks their own" value={b.mode} onChange={(v) => set('brand', { mode: v })} items={[['system', 'Match each computer'], ['light', 'Light'], ['dark', 'Dark']]} />
           <Choice label="Spacing" value={b.density} onChange={(v) => set('brand', { density: v })} items={[['comfortable', 'Comfortable'], ['compact', 'Compact']]} />
         </div>
+        <Choice label="Logo colour" value={b.logoColor || 'auto'} onChange={(v) => set('brand', { logoColor: v })}
+          items={[['auto', 'Auto: its own colours, made readable on every scheme'], ['theme', 'Match the colour scheme'], ['original', 'Always the original green']]} />
       </Card>
 
       <Card title="Estate map" sub="The map of every database at the top of Bedrock">

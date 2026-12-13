@@ -7,7 +7,7 @@ import { logActivity } from '../../lib/activity.js';
 
 export const SECTIONS = ['estate', 'tiles', 'attention', 'status', 'places', 'recent', 'pages'];
 export const DEFAULT_LOOK = {
-  brand: { name: 'Hex', tagline: 'by Strata', logo: null, scheme: 'hex', accent: null, mode: 'system', density: 'comfortable' },
+  brand: { name: 'Hex', tagline: 'by Strata', logo: null, scheme: 'hex', accent: null, mode: 'system', density: 'comfortable', logoColor: 'auto' },
   estate: { style: 'iso', colourBy: 'status', pipelines: true, canvas: 'dark', labels: 'full' },
   tables: { style: 'cards', columns: 6, links: 'straight' },
   dashboard: { sections: SECTIONS.map((id) => ({ id, on: true })), tiles: 'cards', chart: 'bars', columns: 2 },
@@ -20,6 +20,8 @@ const schema = z.object({
     logo: z.string().max(400_000).regex(/^data:image\/(png|jpeg|svg\+xml|webp|gif);base64,[A-Za-z0-9+/=]+$/).nullable(),
     scheme: z.enum(['hex', 'cyber', 'ultraviolet', 'synthwave', 'terminal', 'plasma', 'ion', 'acid', 'quantum', 'stealth', 'gold', 'harbour', 'graphite', 'plum', 'copper', 'blueprint', 'custom']), accent: hex.nullable(),
     mode: z.enum(['system', 'light', 'dark']), density: z.enum(['comfortable', 'compact']),
+    // auto: keep the logo's own colours where they're readable on the top bar, shifted lighter or darker where they aren't; theme: always the scheme's colours; original: always green
+    logoColor: z.enum(['auto', 'theme', 'original']).default('auto'),
   }).strict(),
   estate: z.object({
     style: z.enum(['iso', 'tiles', 'network', 'list']), colourBy: z.enum(['status', 'platform', 'zone']),

@@ -7,6 +7,11 @@ How Hex looks, for everyone. Every choice shows on the page as you make it, with
 - **Logo**: PNG, SVG, JPEG or WebP up to 280 KB, shown about 32 pixels high. Without one, Hex's layered mark is drawn in your colour.
 - **Colours**: six schemes, or **Your colour** with a colour picker. Hex works out the lighter and darker shades.
 - **Light or dark** for anyone who hasn't chosen, and **spacing** (comfortable or compact).
+- **Logo colour** (for the Hex mark; an uploaded logo is shown as it is):
+  - **Auto** (default): the mark keeps its own colours (the scheme's, or green on Hex and the classic schemes). Any part that would blend into the top bar is shifted lighter or darker, a step at a time, until it stands out by at least 3:1. The name is kept at 4.5:1 or more, and a soft halo sits behind the mark. This is why the mark turns dark on the bright green top bar of Hex in dark mode.
+  - **Match the colour scheme**: a ramp of the scheme's accent, kept readable the same way.
+  - **Always the original green**, also kept readable.
+  - Each person can override it under **Preferences** (Logo: same as everyone, Auto, Match my scheme, Original green). The code is `fitLogo` in `web/src/look.js`.
 
 ## Estate map (top of Bedrock)
 | Style | What it is |

@@ -25,6 +25,7 @@ export function Preferences({ page }) {
         </div>
       </Card>
       <Card title="Layout">
+        <Tabs label="Logo colour" value={p.logoColor || 'same'} onChange={(v) => save({ logoColor: v })} items={[{ id: 'same', name: 'Logo: same as everyone' }, { id: 'auto', name: 'Auto' }, { id: 'theme', name: 'Match my scheme' }, { id: 'original', name: 'Original green' }]} />
         <Tabs label="Density" value={p.density} onChange={(v) => save({ density: v })} items={[{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]} />
         <Tabs label="Width" value={p.width} onChange={(v) => save({ width: v })} items={[{ id: 'full', name: 'Full width' }, { id: 'centered', name: 'Centred' }]} />
       </Card>

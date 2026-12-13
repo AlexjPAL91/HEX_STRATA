@@ -11,7 +11,7 @@ export const SECTIONS = [
   ['pages', 'Everything in Hex', 'A card for every page'],
 ];
 export const DEFAULT_LOOK = {
-  brand: { name: 'Hex', tagline: 'by Strata', logo: null, scheme: 'hex', accent: null, mode: 'system', density: 'comfortable' },
+  brand: { name: 'Hex', tagline: 'by Strata', logo: null, scheme: 'hex', accent: null, mode: 'system', density: 'comfortable', logoColor: 'auto' },
   estate: { style: 'iso', colourBy: 'status', pipelines: true, canvas: 'dark', labels: 'full' },
   tables: { style: 'cards', columns: 6, links: 'straight' },
   dashboard: { sections: SECTIONS.map(([id]) => ({ id, on: true })), tiles: 'cards', chart: 'bars', columns: 2 },
@@ -71,7 +71,49 @@ export function applyTheme(look, prefs = {}) {
     r.style.setProperty('--accent-soft', dark ? mix(a, [18, 20, 26], 0.82) : mix(a, [255, 255, 255], 0.86));
     r.style.setProperty('--brand', mix(a, [10, 14, 30], 0.78));
   } else r.dataset.scheme = scheme === 'custom' ? 'blueprint' : scheme;
+  fitLogo(r, prefs.logoColor && prefs.logoColor !== 'same' ? prefs.logoColor : b.logoColor || 'auto');
   document.title = b.name || 'Hex';
+}
+
+/* ---------- a logo that stays readable on every scheme ---------- */
+const ORIGINAL = ['#0E5A43', '#14B67F', '#3EFD19'];
+const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const cssHex = (v) => { v = String(v || '').trim(); if (/^#[0-9a-f]{6}$/i.test(v)) return v; if (/^#[0-9a-f]{3}$/i.test(v)) return '#' + [...v.slice(1)].map((c) => c + c).join('');
+  const m = v.match(/rgba?\((\d+)[,\s]+(\d+)[,\s]+(\d+)/); return m ? hexOf(m.slice(1, 4).map(Number)) : null; };
+/** Move a colour lighter (on a dark bar) or darker (on a light one) in small steps until it stands out by `need`. */
+function lift(c, bar, need) {
+  const toward = lum(bar) < 0.18 ? [255, 255, 255] : [0, 0, 0];
+  for (let t = 0; t <= 1.0001; t += 0.04) { const x = mix(c, toward, t); if (contrast(x, bar) >= need) return x; }
+  return hexOf(toward);
+}
+/**
+ * The three parts of the Hex mark, and the brand name, against the top bar:
+ *  - auto: the scheme's own mark (green for Hex and the classic schemes), each part shifted lighter or darker only as far as it needs;
+ *  - theme: a ramp of the scheme's accent;
+ *  - original: the green mark, still kept readable.
+ * Each part needs 3:1 against the bar (like any graphic), and the parts keep their order, so the mark still reads as a gradient.
+ * The name gets 4.5:1. A soft halo in the bar's opposite tone sits behind the mark as a last safeguard.
+ */
+export function fitLogo(r = document.documentElement, mode = 'auto') {
+  ['--mark-1', '--mark-2', '--mark-3', '--brand-ink', '--mark-halo'].forEach((p) => r.style.removeProperty(p));
+  const cs = getComputedStyle(r), bar = cssHex(cs.getPropertyValue('--brand')) || '#14213D';
+  let marks = ['--mark-1', '--mark-2', '--mark-3'].map((p) => cssHex(cs.getPropertyValue(p)) || ORIGINAL[0]);
+  const accent = cssHex(cs.getPropertyValue('--accent')) || ORIGINAL[2];
+  const darkBar = lum(bar) < 0.18;
+  if (mode === 'original') marks = [...ORIGINAL];
+  if (mode === 'theme') marks = darkBar ? [mix(accent, [0, 0, 0], 0.42), mix(accent, [0, 0, 0], 0.2), accent] : [mix(accent, [0, 0, 0], 0.55), mix(accent, [0, 0, 0], 0.3), accent];
+  // the faintest part first, then each next part at least as strong, so the order of the gradient survives
+  const fitted = [];
+  for (let i = 0; i < 3; i++) {
+    let c = lift(marks[i], bar, 3);
+    if (i && contrast(c, bar) < contrast(fitted[i - 1], bar)) c = lift(c, bar, contrast(fitted[i - 1], bar) + 0.3);
+    fitted.push(c);
+  }
+  fitted.forEach((c, i) => r.style.setProperty(`--mark-${i + 1}`, c));
+  const ink = cssHex(cs.getPropertyValue('--brand-ink')) || '#FFFFFF';
+  if (contrast(ink, bar) < 4.5) r.style.setProperty('--brand-ink', contrast('#FFFFFF', bar) >= contrast('#15171C', bar) ? '#FFFFFF' : '#15171C');
+  r.style.setProperty('--mark-halo', darkBar ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.14)');
+  return { bar, marks: fitted };
 }
 
 /** The logo: the uploaded picture, or the Hex mark. */

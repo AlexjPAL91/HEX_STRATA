@@ -78,7 +78,7 @@ function TopNav({ list, ws }) {
   return (
     <div className="hdr">
       <Link to="/" className="hdr-brand" aria-label={`${look.brand.name} home`}>
-        <BrandMark look={look} size={30} />
+        <BrandMark look={look} size={36} />
         <span className="brand-text"><span className="brand-name">{look.brand.name}</span>{look.brand.tagline && <span className="brand-tag">{look.brand.tagline}</span>}</span>
       </Link>
       <WorkspaceTabs list={list} current={ws} />
@@ -87,7 +87,7 @@ function TopNav({ list, ws }) {
         <form className="hdr-search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/hex/db?q=${encodeURIComponent(q.trim())}`); }}>
           <Icon name="search" size={16} /><input aria-label="Find a database" placeholder="Find a database…" value={q} onChange={(e) => setQ(e.target.value)} />
         </form>
-        <Link className="hdr-icon" to="/hex/notifications" aria-label={`Notifications${me.unread ? `, ${me.unread} unread` : ''}`}><Icon name="bell" size={19} />{me.unread > 0 && <span className="hdr-dot">{me.unread > 9 ? '9+' : me.unread}</span>}</Link>
+        <NotifBell unread={me.unread} />
         <div className="hdr-me">
           <button type="button" className="avatar" aria-haspopup="true" aria-expanded={menu} aria-label={`${me.user.name}: your menu`} onClick={() => setMenu(!menu)}>{initials}</button>
           {menu && <div className="hdr-menu" role="menu">
@@ -98,6 +98,46 @@ function TopNav({ list, ws }) {
           </div>}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The bell: the first click opens a small panel with the latest notifications (subject, a line of detail, when);
+ * a second click on the bell, or "See all", opens the Notifications page. Escape or a click elsewhere closes it.
+ */
+const NOTE_ICON = { alert: 'alert', approval: 'approve', info: 'bell' };
+const agoShort = (d) => { const s = (Date.now() - new Date(d)) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+function NotifBell({ unread }) {
+  const nav = useNavigate();
+  const [open, setOpen] = useState(false), [items, setItems] = useState(null), [readHere, setReadHere] = useState(0);
+  const count = Math.max(0, (unread || 0) - readHere);
+  const load = () => api.get('/api/notifications').then((r) => setItems(r.slice(0, 8))).catch(() => setItems([]));
+  const click = () => { if (open) { setOpen(false); nav('/hex/notifications'); return; } setOpen(true); load(); };
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (!e.target.closest('.nb')) setOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('click', close); document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('click', close); document.removeEventListener('keydown', key); };
+  }, [open]);
+  const go = async (n) => { setOpen(false); if (!n.read_at) { setReadHere((x) => x + 1); api.post('/api/notifications/read', { ids: [n.id] }).catch(() => {}); } if (n.link) nav(n.link); else nav('/hex/notifications'); };
+  const readAll = async () => { await api.post('/api/notifications/read', { all: true }).catch(() => {}); setReadHere(unread || 0); load(); };
+  return (
+    <div className="nb">
+      <button type="button" className="hdr-icon" aria-haspopup="dialog" aria-expanded={open} onClick={click}
+        aria-label={`Notifications${count ? `, ${count} unread` : ''}${open ? '. Select again for all notifications' : ''}`} title={open ? 'Click again for all notifications' : 'Notifications'}>
+        <Icon name="bell" size={19} />{count > 0 && <span className="hdr-dot">{count > 9 ? '9+' : count}</span>}</button>
+      {open && <div className="nb-panel" role="dialog" aria-label="Latest notifications">
+        <div className="nb-head"><strong>Notifications</strong>{count > 0 && <span className="muted">{count} unread</span>}{count > 0 && <button type="button" className="link nb-readall" onClick={readAll}>Mark all read</button>}</div>
+        {!items ? <div className="nb-empty muted">Loading…</div> : !items.length ? <div className="nb-empty muted">Nothing yet. Alerts, approvals and updates show up here.</div> :
+          <ul className="nb-list">{items.map((n) => (
+            <li key={n.id}><button type="button" className={`nb-item ${n.read_at ? '' : 'unread'} k-${n.kind}`} onClick={() => go(n)}>
+              <span className="nb-ic" aria-hidden="true"><Icon name={NOTE_ICON[n.kind] || 'bell'} size={15} /></span>
+              <span className="nb-body"><span className="nb-title">{n.title}</span>{n.body && <span className="nb-detail">{n.body}</span>}<span className="nb-when">{n.app ? `${n.app} · ` : ''}{agoShort(n.created_at)}</span></span>
+              {!n.read_at && <span className="nb-unread" aria-label="Unread" />}</button></li>))}</ul>}
+        <Link className="nb-all" to="/hex/notifications" onClick={() => setOpen(false)}>See all notifications<Icon name="chevron" size={14} /></Link>
+      </div>}
     </div>
   );
 }
