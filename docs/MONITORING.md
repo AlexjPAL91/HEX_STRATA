@@ -75,6 +75,27 @@ Monitored databases linked to a row in **Databases** colour the estate map on Be
 - **Who sees them:** a dashboard is private to its owner or shared with everyone. Its owner, or a DBA for shared ones, changes it; anyone can make a copy.
 - **Wall mode:** full screen with large type and a clock. It refreshes every 30 seconds and rotates through the shared dashboards (30 seconds to 5 minutes each). Space pauses, the arrow keys step, and Esc leaves.
 
+## Planned maintenance (Estate › Maintenance)
+Planned work on the databases, as **cards** (running now, waiting for approval, coming up, recently finished), on a **calendar** (month view, freezes hatched, holidays listed, the selected day's agenda below), and the **freezes** in place and recommended. Each monitored database's page shows the window running now or the next one.
+
+**Scheduling and approval.** A DBA schedules a window: what's done, its kind, the monitored databases and any estate databases Hex doesn't monitor, when it starts (the organisation's time zone), how long it lasts, whether it repeats (daily, weekly, monthly on the same weekday such as the second Sunday, or the same date, optionally until a date), its impact (none, slower, read-only, downtime), the change ticket, the owner and the grace period after it ends. A **DBA other than the one who scheduled it** approves or turns it down, with a note. Changing when or where it runs, its impact or its alert handling sends it back for approval; a change to the wording doesn't. Repeats keep the local clock time across daylight-saving changes.
+
+**Alerts while it runs.** Each window chooses how alerts on its databases are handled from its start until the grace period after it ends:
+- **Turn alerts off:** everything is held back. No incident opens; if the problem is still there after the grace period, the incident opens as usual.
+- **Recommended:** security alerts, and critical storage and backup alerts, are sent as usual; other criticals go to the window's owner and approver only; everything else is shown in Hex as expected, with no notification.
+- **My own workflow:** ordered rules of *severity* (any, critical, warning, info) and *area* (availability, performance, storage, backups, replication, security), each with an action: send to everyone as usual, send to the owner and approver only, show as expected and send nothing, or hold back. The first rule that matches decides; anything no rule matches is sent as usual.
+
+The **safety net:** any incident still open when the window and its grace period end is sent as usual, and the run gets an outcome (*Came back healthy*, or what was still down or open). Alerts on databases outside the window aren't affected. When two windows overlap on a database, the one that tells more people wins. Every decision is logged on the window (*What the workflow decided*), incidents opened during a window say so on their timeline, and each start and end is a maintenance marker on the database's charts.
+
+**Freezes.** A freeze either **blocks** (a window that falls in it can't be approved unless it's marked an emergency, with a reason) or **warns**. It covers every database, or one region's databases; a database without a region (set under Monitored databases) is covered by every regional freeze. Hex **recommends** freezes for the regions you choose (United States, Canada, Mexico, United Kingdom, Germany, France, India):
+- each public holiday, from 6 PM local time on the working day before it (and any weekend it joins) to 8 AM on the next working day, because fewer people are around if a change goes wrong;
+- year-end, from the third Friday of December to the second working day of January (blocks);
+- quarter-end close, the last three working days of each quarter and the first two of the next (warns).
+
+Holidays are worked out from their rules: fixed dates, "third Monday", Easter, and each country's own rule for moving a holiday that falls on a weekend. Lunar-calendar holidays (Diwali, Eid, Lunar New Year) aren't, so add those by hand. DBAs accept or dismiss each recommendation, switch any freeze between block and warn, and add their own. Dex answers "what's planned this week?".
+
+Code: `server/src/monitor/maintenance.js` (repeats, the workflow, freezes, the routes and the tick), `holidays.js`, `sample-maint.js`, migration `009_maintenance.sql`; web `pages/hex/Maintenance.jsx`. Tests: `server/test/11-maintenance.test.js`.
+
 ## Governance visuals
 Every Governance page opens on a visual. The three estate lists keep their table one click away (the choice is remembered per person).
 - **Data quality › Scorecard:** each rule's pass rate as a dot on a 95–100% scale (so small gaps show; the scale is labelled), coloured by status with its note (for example "38 past due"), then a card per database with its rules, worst first.

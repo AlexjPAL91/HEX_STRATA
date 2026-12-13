@@ -9,6 +9,7 @@ import { LineChart, Spark, fmtUnit, LoadChart, WaitLegend, PlanTree, WAIT_COLOUR
 import { HexGrid, FleetHeatmap } from './Fleet.jsx';
 import { LogsTab } from './Agents.jsx';
 import { RunbookPanel, FixButton } from './Automate.jsx';
+import { MaintenanceBanner } from './Maintenance.jsx';
 import { askDex, DexText } from '../../dex.jsx';
 
 export const STATUS = { ok: ['good', 'Up'], warning: ['warn', 'Alert open'], critical: ['bad', 'Critical alert'], down: ['bad', 'Down'], paused: ['neutral', 'Paused'], unknown: ['neutral', 'Waiting for first check'] };
@@ -146,7 +147,7 @@ function IncidentList({ items, empty }) {
   if (!items.length) return <p className="empty">{empty}</p>;
   return <div className="mh-list">{items.map((i) => (
     <Link key={i.id} to={`/hex/incidents/${i.id}`} className="mh-item"><span className={`mh-dot ${i.severity === 'critical' ? 'bad' : i.severity === 'warning' ? 'warn' : ''}`} aria-hidden="true" />
-      <span className="mh-main"><span className="mh-title">{i.title}</span><span className="mh-meta">{i.status === 'resolved' ? `Lasted ${dur(i.openedAt, i.resolved.at)} · ${i.resolved.auto ? 'cleared by itself' : `resolved by ${i.resolved.by}`}` : `${i.metricName} ${i.valueText} · for ${dur(i.openedAt)}${i.ack ? ` · ${i.ack.by} has it` : ''}`}</span></span>
+      <span className="mh-main"><span className="mh-title">{i.title}</span><span className="mh-meta">{i.status === 'resolved' ? `Lasted ${dur(i.openedAt, i.resolved.at)} · ${i.resolved.auto ? 'cleared by itself' : `resolved by ${i.resolved.by}`}` : `${i.metricName} ${i.valueText} · for ${dur(i.openedAt)}${i.ack ? ` · ${i.ack.by} has it` : ''}`}{i.maint && i.maint.action !== 'notify' && i.maint.action !== 'released' ? ' · during planned maintenance' : ''}</span></span>
       <Pill m={i.status === 'resolved' ? IST : SEV} k={i.status === 'resolved' ? 'resolved' : i.severity} /></Link>))}</div>;
 }
 
@@ -197,6 +198,7 @@ export function MonitorDatabase() {
         {T.status === 'down' && <span className="hx-err">{T.lastError}{T.lastOk ? ` · last reached ${ago(T.lastOk)}` : ''}</span>}
         {live.length > 0 && <span style={{ marginLeft: 'auto' }}>{live.slice(0, 3).map((i) => <Link key={i.id} to={`/hex/incidents/${i.id}`} className={`pill ${SEV[i.severity][0]}`} style={{ marginLeft: 6 }}>{i.title.replace(` on ${T.name}`, '')}</Link>)}</span>}
       </div>
+      <MaintenanceBanner targetId={T.id} />
       {msg && <Notice kind={msg[0]}>{msg[1]}</Notice>}
       <Tabs label="Sections" value={tab} onChange={setTab} items={tabs} />
       {tab === 'overview' && <Overview d={d} meta={meta} />}
@@ -743,7 +745,7 @@ function TargetForm({ start, meta, onDone, onCancel }) {
   const eng = meta.engines.find((e) => e.id === t.engine);
   const L = (k, d) => eng?.labels?.[k] || d;
   const setExtra = (k) => (e) => setT({ ...t, extra: { ...(t.extra || {}), [k]: e.target.value } });
-  const body = () => ({ ...t, extra: Object.fromEntries(Object.entries(t.extra || {}).filter(([, v]) => v !== '' && v != null)), port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined, storageLimitGb: t.storageLimitGb ? Number(t.storageLimitGb) : null, agentId: viaAgent && t.agentId ? Number(t.agentId) : null });
+  const body = () => ({ ...t, extra: Object.fromEntries(Object.entries(t.extra || {}).filter(([, v]) => v !== '' && v != null)), port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined, region: t.region || null, storageLimitGb: t.storageLimitGb ? Number(t.storageLimitGb) : null, agentId: viaAgent && t.agentId ? Number(t.agentId) : null });
   const run = async () => { setBusy(true); setTest(null); try { setTest(await api.post('/api/monitor/test', { ...body(), id: t.id })); } catch (e) { setTest({ ok: false, error: e.message }); } setBusy(false); };
   const save = async () => { setBusy(true); setMsg(null); try { const r = t.id ? await api.put(`/api/monitor/targets/${t.id}`, body()) : await api.post('/api/monitor/targets', body()); onDone(r); } catch (e) { setMsg(e.message); } setBusy(false); };
   const del = async () => { if (!window.confirm(`Stop monitoring ${t.name}? Its readings and incidents are removed.`)) return; await api.del(`/api/monitor/targets/${t.id}`); onDone(null); };
@@ -770,6 +772,8 @@ function TargetForm({ start, meta, onDone, onCancel }) {
           {(eng?.extra || []).map((x) => <Field key={x.key} label={x.label}><input value={t.extra?.[x.key] || ''} onChange={setExtra(x.key)} placeholder={x.placeholder} /></Field>)}
           {!eng?.keyAuth && <Field label="Encryption (TLS)"><select value={t.ssl} onChange={set('ssl')}><option value="prefer">Use if the server offers it</option><option value="require">Require</option><option value="verify">Require and verify the certificate</option><option value="disable">Off</option></select></Field>}
           </>}
+          <Field label="Region" hint="Where it runs, for regional holiday freezes"><select value={t.region || ''} onChange={set('region')}><option value="">Not set (every regional freeze applies)</option>
+            {[['US', 'United States'], ['CA', 'Canada'], ['MX', 'Mexico'], ['GB', 'United Kingdom'], ['DE', 'Germany'], ['FR', 'France'], ['IN', 'India']].map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></Field>
           <Field label="Storage limit (GB)" hint="Its disk or plan size, for the storage forecast"><input type="number" min="0" step="any" value={t.storageLimitGb ?? ''} onChange={set('storageLimitGb')} /></Field>
           <Field label="Check every"><select value={t.interval} onChange={set('interval')}>{[15, 30, 60, 120, 300, 600, 900].map((s) => <option key={s} value={s}>{s >= 60 ? `${s / 60} min` : `${s} s`}</option>)}</select></Field>
         </div>

@@ -241,6 +241,30 @@ export const TOOLS = [
     },
   },
   {
+    name: 'maintenance',
+    description: 'Planned maintenance and change freezes: what is running now, what is coming up (with its impact and whether it is approved), what waits for approval, and freezes ahead.',
+    input_schema: { type: 'object', properties: { days: { type: 'number', description: 'How far ahead (default 14)' } } },
+    async run(get, { days = 14 } = {}) {
+      const r = await get('/api/maintenance');
+      if (!r.ok) return { error: r.json?.error };
+      const M = r.json, now = Date.now(), until = now + Math.min(90, Math.max(1, Number(days) || 14)) * 86400e3;
+      const when = (d) => new Date(d).toLocaleString('en-US', { timeZone: M.tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      const where = (w) => [...w.targets.map((t) => t.name), ...w.estate.map((e) => e.name)].join(', ');
+      const IMPACT = { none: 'no impact', slower: 'may be slower', read_only: 'read-only', downtime: 'downtime' };
+      const now_ = M.items.filter((w) => w.phase === 'in_progress'), next = M.items.filter((w) => w.status !== 'cancelled' && w.status !== 'rejected' && w.next && new Date(w.next.start) <= until && w.phase !== 'in_progress')
+        .sort((a, b) => new Date(a.next.start) - new Date(b.next.start));
+      const freezes = M.freezes.filter((f) => new Date(f.ends) > now && new Date(f.starts) <= until);
+      const lines = [];
+      for (const w of now_) lines.push(`**Running now:** ${w.title} on ${where(w)}, until ${when(w.current.end)} (${IMPACT[w.impact]}).`);
+      lines.push(next.length ? `**Coming up in the next ${lastN(days, 'day').replace('last ', '')}:**` : `Nothing planned in the next ${lastN(days, 'day').replace('last ', '')}.`);
+      for (const w of next.slice(0, 6)) lines.push(`- ${when(w.next.start)}: **${w.title}** on ${where(w)} (${IMPACT[w.impact]})${w.status === 'requested' ? ', **waiting for approval**' : ''}${w.clashes.some((c) => c.freeze.mode === 'block') && !w.emergency ? `, falls in the freeze “${w.clashes.find((c) => c.freeze.mode === 'block').freeze.name}”` : ''}.`);
+      if (freezes.length) lines.push(`Freezes: ${freezes.slice(0, 4).map((f) => `${f.name} (${when(f.starts)} to ${when(f.ends)}, ${f.mode === 'block' ? 'no changes' : 'warning only'})`).join('; ')}.`);
+      const data = { running: now_.map((w) => ({ title: w.title, until: w.current.end })), upcoming: next.map((w) => ({ title: w.title, start: w.next.start, impact: w.impact, status: w.status, databases: where(w) })),
+        freezes: freezes.map((f) => ({ name: f.name, starts: f.starts, ends: f.ends, mode: f.mode })) };
+      return { data, text: lines.join('\n'), links: [{ label: 'Maintenance', to: '/hex/maint' }] };
+    },
+  },
+  {
     name: 'tuning_advice',
     description: 'Tuning for one database: indexes to add (from query plans), unused and duplicate indexes, tables needing vacuum, recent plan changes, and deadlocks. Needs the analyst or DBA role.',
     input_schema: { type: 'object', properties: { database: { type: 'string' } }, required: ['database'] },

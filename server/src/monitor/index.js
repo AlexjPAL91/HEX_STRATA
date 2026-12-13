@@ -8,6 +8,7 @@ import * as mysql from './collectors/mysql.js';
 import * as mongodb from './collectors/mongodb.js';
 import * as snowflake from './collectors/snowflake.js';
 import { announce } from './channels.js';
+import { decide as maintDecide, logDecision as maintLog, notifyWindowPeople as maintNotify, maintTick } from './maintenance.js';
 import { baselinesOf, normalAt, evidenceFor, attachToProblem, touchProblem } from './insights.js';
 
 /** Collectors by engine. Each exports connect(t, password) → { query?, end }, collect(c, prev, t) and setupSql(db). */
@@ -206,16 +207,26 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
         await touchProblem(live.id);
       } else if (lasted >= r.for_sec) {
         const title = r.metric === 'up' ? `${t.name} is down` : `${r.name} on ${t.name}`;
+        // planned maintenance: the window's alert workflow decides whether this opens, and who hears
+        const md = await maintDecide(t, r.severity, r.metric, at).catch(() => null);
+        if (md?.action === 'hold') { await maintLog(md, t, r.severity, r.metric, title, null, at); continue; }
         const evidence = evidenceFor(r.metric, res, error);
-        const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen, kind, normal, evidence)
-          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9, $10, $11, $12) ON CONFLICT DO NOTHING RETURNING *`,
-          [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, at, r.kind, normal ? JSON.stringify({ lo: normal.lo, hi: normal.hi, mean: normal.mean }) : null, evidence ? JSON.stringify(evidence) : null]);
+        const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen, kind, normal, evidence, maint_id, maint_action)
+          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14) ON CONFLICT DO NOTHING RETURNING *`,
+          [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, at, r.kind, normal ? JSON.stringify({ lo: normal.lo, hi: normal.hi, mean: normal.mean }) : null, evidence ? JSON.stringify(evidence) : null,
+            md?.w.id ?? null, md?.action ?? null]);
         if (inc) {
           const what = normal ? `${METRICS[r.metric]?.name || r.metric} is ${fmt(r.metric, v)}; normal at this time is ${fmt(r.metric, normal.lo)} to ${fmt(r.metric, normal.hi)}.` : describe(r, v, error);
           await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'opened', $3)", [inc.id, at, what + (lasted >= 60 ? ` It had been ${normal ? 'unusual' : 'over the limit'} for ${fmtDur(Math.round(lasted))}.` : '') + (evidence?.text ? ` ${evidence.text}` : '')]);
           await attachToProblem(inc, at);
           out.opened.push(inc);
-          if (!opts.quiet) await announce('opened', inc, t, r).catch(() => {});
+          if (md) {
+            await maintLog(md, t, r.severity, r.metric, title, inc.id, at);
+            await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'note', $3)", [inc.id, at,
+              `During planned maintenance “${md.w.title}”. ${{ notify: 'Sent as usual', owner: 'Sent to the window’s owner and approver only', expected: 'Shown as expected; no one was notified' }[md.action]} (${md.rule}). If it’s still open ${md.w.grace_min} minutes after the window ends, Hex sends it as usual.`]);
+          }
+          if (!opts.quiet && (!md || md.action === 'notify')) await announce('opened', inc, t, r).catch(() => {});
+          else if (!opts.quiet && md.action === 'owner') await maintNotify(md.w, `${inc.severity === 'critical' ? 'Critical' : 'Warning'} during maintenance: ${inc.title}`, r.note || '', `/hex/incidents/${inc.id}`).catch(() => {});
         }
       }
     } else {
@@ -225,7 +236,7 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
         await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'cleared', $3)", [live.id, at, `Back to normal: ${fmt(r.metric, v)}.`]);
         await touchProblem(live.id);
         out.resolved.push(live);
-        if (!opts.quiet) await announce('cleared', live, t, r).catch(() => {});
+        if (!opts.quiet && !['expected', 'owner'].includes(live.maint_action)) await announce('cleared', live, t, r).catch(() => {});
       }
     }
   }
@@ -254,6 +265,7 @@ export async function tick({ concurrency = 4 } = {}) {
   if (busy) return 'Still running the last round';
   busy = true;
   try {
+    await maintTick().catch((e) => console.error('maintenance', e.message));
     const due = await many(`SELECT id FROM mon_targets WHERE enabled AND mode IN ('direct', 'sample') AND (last_poll IS NULL OR last_poll + make_interval(secs => interval_sec) <= now() + interval '2 seconds') ORDER BY last_poll NULLS FIRST`);
     if (!due.length) return 'Nothing due';
     let i = 0, down = 0;

@@ -34,10 +34,14 @@ export function postureOf(settings = {}, roles = [], engine = 'postgres') {
 
 async function signal(t, at, kind, severity, title, detail = '', data = {}, opts = {}) {
   const r = await one('INSERT INTO mon_security (target_id, at, kind, severity, title, detail, data) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id', [t.id, at, kind, severity, title.slice(0, 300), String(detail).slice(0, 2000), JSON.stringify(data)]);
-  if (!opts.quiet && SEV_RANK[severity] >= 1) {
+  // during planned maintenance, the window's alert workflow decides who hears (the signal itself is always kept)
+  const { decide, logDecision, notifyWindowPeople } = await import('./maintenance.js');
+  const md = await decide(t, severity, 'security', at).catch(() => null);
+  if (md) await logDecision(md, t, severity, 'security', title, null, at);
+  if (!opts.quiet && SEV_RANK[severity] >= 1 && (!md || md.action === 'notify')) {
     const { notifyRouted } = await import('./automate.js');
     await notifyRouted(t, severity, 'security', `Security: ${title}`, detail, `/hex/security?id=${r.id}`).catch(() => {});
-  }
+  } else if (!opts.quiet && SEV_RANK[severity] >= 1 && md.action === 'owner') await notifyWindowPeople(md.w, `Security during maintenance: ${title}`, detail, `/hex/security?id=${r.id}`).catch(() => {});
   return r.id;
 }
 

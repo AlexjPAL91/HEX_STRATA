@@ -259,11 +259,14 @@ export function extendStrata(m) {
     digest: { title: ['Your daily', 'digests'], sub: 'Dex’s summary of the last day: what changed, what’s open, what’s unusual and what to watch.', component: 'ConfigDigest' },
     dexChat: { title: ['Dex in Teams', 'and Slack'], sub: 'Link your Teams or Slack account to ask Dex from there. Dex answers as you, from what your Hex role lets you see.', component: 'ConfigDexChat' },
     monAgents: { title: ['Hex', 'agents'], sub: 'Small programs inside networks Hex can’t reach. Each checks the databases there with logins kept on its own machine, measures its server and reads the database logs. Here’s what each one does and how it’s doing.', component: 'MonitorAgents' },
+    maint: { title: ['Planned', 'maintenance'], sub: 'Work planned on the databases, as cards and on a calendar, with change freezes from regional holidays and the business calendar. A DBA schedules each window and another approves it; each window decides which alerts still go out while it runs.', component: 'MonitorMaintenance' },
     monTargets: { title: ['Monitored', 'databases'], sub: 'The databases Hex connects to, how, and how often. Use a read-only monitoring login; the password is encrypted and never shown again.', component: 'MonitorTargets' },
   });
   const nav = m.nav.map(([g, items]) => [g, items.filter(([id]) => id !== 'dbSchema')]).filter(([, items]) => items.length);
   nav.splice(1, 0, ['THIS APP’S DATABASE', [['dbHealth', 'Database health'], ['dbSchema', 'Table map'], ['dbChecks', 'Data checks'], ['dbJobs', 'Jobs and change log']]]);
   nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['dashboards', 'Dashboards'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['topology', 'Topology'], ['tuning', 'Tuning'], ['fixes', 'Fixes']]]);
+  const est = nav.find(([g]) => g === 'ESTATE');
+  if (est) est[1].push(['maint', 'Maintenance']);
   const gov = nav.find(([g]) => g === 'GOVERNANCE');
   if (gov) gov[1].push(['drift', 'Config drift'], ['security', 'Security signals']);
   // the Admin tab (admins and DBAs) and the Configure tab (everyone's own settings)

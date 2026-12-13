@@ -350,6 +350,8 @@ export async function loadSamples(log = () => {}) {
     // dashboards, drift, security, tuning, fixes, routing, write-ups and 90 days of hourly history
     for (const x of targets) x[0] = await one('SELECT * FROM mon_targets WHERE id = $1', [x[0].id]);
     await (await import('./sample-wave4.js')).loadWave4(targets, now, made, log);
+    log('sample maintenance');
+    await (await import('./sample-maint.js')).loadMaintenance(targets, now);
     await setState({ state: 'ready', at: new Date(), made });
     return { loaded: targets.length };
   } catch (e) {
@@ -398,6 +400,7 @@ export async function removeSamples() {
   if (st.made?.pipes?.length) await q('DELETE FROM str_dbpipes WHERE id = ANY($1)', [st.made.pipes]).catch(() => {});
   await q("DELETE FROM mon_events WHERE source = 'sample'");
   await (await import('./sample-wave4.js')).removeWave4(st.made);
+  await (await import('./sample-maint.js')).removeMaintenance();
   await q("DELETE FROM mon_problems WHERE NOT EXISTS (SELECT 1 FROM mon_targets t WHERE t.id = mon_problems.target_id)");
   await setState({ state: 'none', at: new Date() });
   return { removed: n };

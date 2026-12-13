@@ -10,6 +10,7 @@ import { Workflows } from './admin/Workflows.jsx';
 import { Forms } from './Forms.jsx';
 import { StrataMap, StrataHealth, StrataChecks, StrataJobs } from './strata/Strata.jsx';
 import { StrataDatabases } from './strata/Databases.jsx';
+import { MonitorMaintenance } from './hex/Maintenance.jsx';
 import { StrataQuality, StrataAccess, StrataActivity } from './strata/Governance.jsx';
 import { StrataBedrock } from './strata/Bedrock.jsx';
 import { StrataLook } from './strata/Look.jsx';
@@ -24,4 +25,4 @@ import { MonitorFixes, MonitorRunbooks, MonitorRouting, MonitorChatApps } from '
 import { ConfigAlerts, ConfigDigest, ConfigDexChat } from './hex/Configure.jsx';
 
 // Page components named in module manifests ("component": "StrataMap")
-export const PAGES = { Notifications, Microsoft, Preferences, Control, Users, Groups, Activity, Modules, Provisioning, Reports, ReportBuilder, Scheduler, ReportRuns, Import, ImportFormats, ModuleHome, Automations, Workflows, Forms, StrataMap, StrataBedrock, StrataDatabases, StrataQuality, StrataAccess, StrataActivity, StrataHealth, StrataChecks, StrataJobs, StrataLook, MonitorHome, MonitorDatabase, MonitorIncidents, MonitorRules, MonitorTargets, MonitorProblems, MonitorTopology, MonitorAgents, MonitorDashboards, MonitorTuning, MonitorDrift, MonitorSecurity, MonitorFixes, MonitorRunbooks, MonitorRouting, MonitorChatApps, ConfigAlerts, ConfigDigest, ConfigDexChat };
+export const PAGES = { Notifications, Microsoft, Preferences, Control, Users, Groups, Activity, Modules, Provisioning, Reports, ReportBuilder, Scheduler, ReportRuns, Import, ImportFormats, ModuleHome, Automations, Workflows, Forms, StrataMap, StrataBedrock, StrataDatabases, MonitorMaintenance, StrataQuality, StrataAccess, StrataActivity, StrataHealth, StrataChecks, StrataJobs, StrataLook, MonitorHome, MonitorDatabase, MonitorIncidents, MonitorRules, MonitorTargets, MonitorProblems, MonitorTopology, MonitorAgents, MonitorDashboards, MonitorTuning, MonitorDrift, MonitorSecurity, MonitorFixes, MonitorRunbooks, MonitorRouting, MonitorChatApps, ConfigAlerts, ConfigDigest, ConfigDexChat };

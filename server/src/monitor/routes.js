@@ -33,7 +33,7 @@ const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
   hasPassword: !!t.secret, interval: t.interval_sec, enabled: t.enabled, state: t.state, lastPoll: t.last_poll, lastOk: t.last_ok, lastError: t.last_error, took: t.took_ms,
-  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null, extra: t.options?.extra || {} });
+  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null, extra: t.options?.extra || {}, region: t.options?.region || null });
 
 /** Latest reading of each metric for some targets: { [targetId]: { metric: value } } */
 async function latest(ids) {
@@ -89,7 +89,7 @@ async function incidentRows(where, params, limit = 200) {
 const shapeIncident = (i) => ({ id: i.id, title: i.title, target: { id: i.target_id, name: i.target, engine: i.engine }, metric: i.metric, metricName: METRICS[i.metric]?.name || i.metric,
   severity: i.severity, status: i.status, value: i.value, valueText: fmt(i.metric, i.value), peak: i.peak, peakText: fmt(i.metric, i.peak), threshold: i.threshold,
   rule: i.rule_id ? { id: i.rule_id, op: i.op, threshold: i.threshold, text: i.kind === 'baseline' ? `${i.op === '<' ? 'below' : 'above'} normal${i.for_sec ? ` for ${fmtDur(i.for_sec)}` : ''}` : `${i.op} ${fmt(i.metric, i.threshold)}${i.for_sec ? ` for ${fmtDur(i.for_sec)}` : ''}`, note: i.rule_note } : null,
-  openedAt: i.opened_at, lastSeen: i.last_seen, ack: i.ack_at ? { at: i.ack_at, by: i.ack_name } : null, assigned: i.assigned_to ? { id: i.assigned_to, name: i.assigned_name } : null,
+  openedAt: i.opened_at, lastSeen: i.last_seen, maint: i.maint_id ? { id: i.maint_id, action: i.maint_action } : null, ack: i.ack_at ? { at: i.ack_at, by: i.ack_name } : null, assigned: i.assigned_to ? { id: i.assigned_to, name: i.assigned_name } : null,
   resolved: i.resolved_at ? { at: i.resolved_at, by: i.resolved_name || null, auto: !i.resolved_by } : null,
   problemId: i.problem_id || null, kind: i.kind || 'threshold', normal: i.normal || null, normalText: i.normal ? `${fmt(i.metric, i.normal.lo)} to ${fmt(i.metric, i.normal.hi)}` : null, evidence: i.evidence || null });
 
@@ -108,7 +108,8 @@ const targetBody = z.object({
   enabled: z.boolean().default(true),
   storageLimitGb: z.coerce.number().positive().max(1e6).nullable().optional(),
   agentId: z.coerce.number().int().positive().nullable().optional(),
-  extra: z.record(z.string().max(300)).default({}), // engine-specific settings (MongoDB auth database, Snowflake warehouse…)
+  extra: z.record(z.string().max(300)).default({}),
+  region: z.string().max(8).nullable().optional(), // where it runs, for regional holiday freezes (US, MX, DE…) // engine-specific settings (MongoDB auth database, Snowflake warehouse…)
 });
 const ruleBody = z.object({
   name: z.string().trim().min(1).max(120),
@@ -198,7 +199,7 @@ export default async function monitorRoutes(app) {
     const b = parse(targetBody, req.body);
     const t = await one(`INSERT INTO mon_targets (name, estate_id, engine, mode, host, port, dbname, username, secret, ssl, interval_sec, enabled, created_by, options)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
-      [b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, await seal(b.password), b.ssl, b.interval, b.enabled, req.user.id, JSON.stringify({ storageLimitGb: b.storageLimitGb || null, extra: b.extra })]);
+      [b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, await seal(b.password), b.ssl, b.interval, b.enabled, req.user.id, JSON.stringify({ storageLimitGb: b.storageLimitGb || null, extra: b.extra, region: b.region || null })]);
     if (b.mode === 'agent') await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [t.id, b.agentId || null]);
     await logActivity(req, 'Hex', 'Started monitoring a database', b.name, { engine: b.engine, host: b.host });
     if (t.enabled && t.mode === 'direct' && COLLECTORS[t.engine]) await poll(t.id).catch(() => {});
@@ -213,7 +214,7 @@ export default async function monitorRoutes(app) {
     const secret = b.password ? await seal(b.password) : old.secret;
     await q(`UPDATE mon_targets SET name = $2, estate_id = $3, engine = $4, mode = $5, host = $6, port = $7, dbname = $8, username = $9, secret = $10, ssl = $11,
       interval_sec = $12, enabled = $13, state = CASE WHEN $13 THEN state ELSE 'unknown' END, options = options || $14::jsonb WHERE id = $1`,
-      [id, b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, secret, b.ssl, b.interval, b.enabled, JSON.stringify({ storageLimitGb: b.storageLimitGb || null, extra: b.extra })]);
+      [id, b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, secret, b.ssl, b.interval, b.enabled, JSON.stringify({ storageLimitGb: b.storageLimitGb || null, extra: b.extra, region: b.region || null })]);
     await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [id, b.mode === 'agent' ? b.agentId || null : null]);
     await logActivity(req, 'Hex', b.enabled === old.enabled ? 'Changed a monitored database' : b.enabled ? 'Resumed monitoring a database' : 'Paused monitoring a database', b.name);
     return publicTarget(await one('SELECT * FROM mon_targets WHERE id = $1', [id]));
@@ -332,6 +333,7 @@ export default async function monitorRoutes(app) {
   await insightRoutes(app, { member, analyst, dba });
   await agentAdmin(app, { member, dba });
   await (await import('./wave4-routes.js')).default(app, { member, analyst, dba });
+  await (await import('./maintenance.js')).default(app, { member, analyst, dba });
 
   // sample monitoring data: five pretend databases with a week of history, kept live by a simulator
   app.post('/api/monitor/sample', { preHandler: dba }, async (req, reply) => {

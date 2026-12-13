@@ -114,6 +114,23 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 | POST | /api/monitor/fixes | analyst | Ask for a fix `{ targetId, kind, params, reason, incidentId }`; Hex builds the SQL in the database's own dialect and returns `{ id, sql }`. Oracle sessions need `params.serial`; SQL Server and MySQL name the index's `table` to drop or rebuild it |
 | POST | /api/monitor/fixes/:id/approve \| reject | DBA, not the asker | Decide, with `{ note }`; approval runs it (fix login, agent, or by hand) |
 | POST | /api/monitor/fixes/:id/done | DBA | Mark an approved fix run by hand |
+
+## Planned maintenance
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | /api/maintenance?from&to | any | Windows (with their runs, next run, freeze clashes, the alert rules and what they held), freezes, holidays for the chosen regions |
+| GET | /api/maintenance/:id | any | One window, with the workflow's decisions and past runs |
+| POST | /api/maintenance/check | DBA | A draft's next runs and the freezes they fall in |
+| POST | /api/maintenance | DBA | Schedule `{ title, kind, details, targetIds, estateIds, startsAt, minutes, tz, repeat: { freq, every, week, until }, impact, ticket, ownerId, alerts: { mode: silence\|expected\|custom, rules: [{ severity, area, action }] }, graceMin, emergency, emergencyReason }`; other DBAs are asked to approve |
+| PUT | /api/maintenance/:id | DBA | Change it; changing when, where, impact or alerts needs approving again |
+| POST | /api/maintenance/:id/approve \| reject | DBA, not the one who scheduled or last changed it | `{ note }`. Approval fails inside a blocking freeze unless it's an emergency |
+| POST | /api/maintenance/:id/cancel | DBA | Cancel it and every future run |
+| GET | /api/maintenance-freezes/recommended | any | Freezes recommended for the next year |
+| PUT | /api/maintenance-freezes/regions | DBA | `{ regions: ['US', 'MX', …] }` |
+| POST | /api/maintenance-freezes | DBA | Add or accept one `{ name, startsAt, endsAt, scope, region, mode, why, key, source }` |
+| PUT / DELETE | /api/maintenance-freezes/:id | DBA | Change or remove one |
+| POST | /api/maintenance-freezes/dismiss | DBA | `{ key }`: don't recommend it again |
+| GET | /api/monitor/targets/:id/maintenance | any | The window running on a database now, or its next one |
 | PUT | /api/monitor/targets/:id/fix-login | DBA | `{ username, password }`: the login fixes run with (empty username removes it) |
 | GET / PUT | /api/monitor/routing | any / DBA | Routes, owner groups and groups / save `{ routes, owners }` |
 | GET | /api/monitor/routing/preview?target=&severity=&metric= | any | Who would be told |
