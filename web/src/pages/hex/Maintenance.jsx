@@ -56,7 +56,7 @@ export function MonitorMaintenance({ page }) {
   const range = useMemo(() => view === 'calendar' ? { from: new Date(month.getTime() - 7 * DAY), to: new Date(new Date(month.getFullYear(), month.getMonth() + 1, 1).getTime() + 14 * DAY) }
     : { from: new Date(Date.now() - 30 * DAY), to: new Date(Date.now() + 120 * DAY) }, [view, month]);
   const [M, reload, err] = useLoad(() => api.get(`/api/maintenance?from=${range.from.toISOString()}&to=${range.to.toISOString()}`), [range.from.getTime(), range.to.getTime()]);
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(() => (params.get('new') ? {} : null));
   const openId = Number(params.get('id')) || null;
   const open = (id) => { const p = new URLSearchParams(params); if (id) p.set('id', id); else p.delete('id'); setParams(p, { replace: true }); };
   const fmt = useFmt(M?.tz || 'America/New_York');

@@ -88,6 +88,7 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
     state.extra.set(targetId, ex.prev);
     if (ex.jobs) res.jobs = ex.jobs;
     if (ex.schema) res.snapshots.schema = ex.schema;
+    if (ex.expiries) res.snapshots.expiries = ex.expiries;
   }
 
   /** Open a connection to one database in the config, with the monitoring login. */

@@ -48,6 +48,8 @@ export function SideNav({ ws, me }) {
     panel.current?.querySelector(`[data-section="${focusSection}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [expanded, focusSection]);
 
+  // the command palette can pin or unpin it
+  useEffect(() => { const f = (e) => { setPinned(!!e.detail); setOpen(false); }; window.addEventListener('hex:sidepin', f); return () => window.removeEventListener('hex:sidepin', f); }, []);
   const openAt = (key, el) => { opener.current = el; setFocusSection(key); setOpen(true); };
   const pin = async (v) => {
     setPinned(v); setOpen(false);

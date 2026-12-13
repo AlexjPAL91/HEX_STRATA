@@ -190,12 +190,14 @@ function JobDetail({ id, close }) {
 // ======================================================================= synthetic checks
 export function MonitorSynthetics({ page }) {
   const meta = useMeta();
-  const [r, reload, err] = useLoad(() => api.get('/api/synthetics'), []);
+  let [r, reload, err] = useLoad(() => api.get('/api/synthetics'), []);
   const [adding, setAdding] = useState(false);
   const [msg, setMsg] = useState(null);
   if (err) return <Notice kind="error">{err.message}</Notice>;
   if (!r || !meta) return <Loading />;
   const dba = meta.role === 'dba';
+  const data = r.items.filter((c) => c.kind && c.kind !== 'check').length;
+  r = { ...r, items: r.items.filter((c) => !c.kind || c.kind === 'check') };
   const failing = r.items.filter((c) => c.last.some((l) => !l.ok));
   const runNow = async (c) => { try { const x = await api.post(`/api/synthetics/${c.id}/run`); setMsg(x.length ? x.map((y) => `${y.site === 'hex' ? 'Hex' : y.site}: ${y.ok ? `passed in ${Math.round(y.ms)} ms` : y.error}`).join(' · ') : 'Ran.'); reload(); } catch (e) { setMsg(e.message); } };
   return (
@@ -203,6 +205,7 @@ export function MonitorSynthetics({ page }) {
       <Hero eyebrow="Hex · Estate" title={page.title} sub={page.sub}>{dba && <button className="btn primary" onClick={() => setAdding(true)}><Icon name="plus" size={16} />Add a check</button>}</Hero>
       <Stats items={[{ k: 'CHECKS', v: r.items.length, s: `from ${r.sites.length} ${r.sites.length === 1 ? 'site' : 'sites'}` }, { k: 'FAILING NOW', v: failing.length, s: 'from at least one site' }, { k: 'SITES', v: r.sites.map((s) => s.name).join(', ') || '—', s: 'Hex and agents' }]} />
       <Notice kind="ok">{msg}</Notice>
+      {data > 0 && <p className="muted">{data} data {data === 1 ? 'check is' : 'checks are'} on <Link className="link" to="/hex/freshness">Data freshness</Link>.</p>}
       {adding && <SyntheticForm agents={r.agents} close={() => setAdding(false)} saved={() => { setAdding(false); reload(); }} />}
       <div className="ops-syn-grid">{r.items.map((c) => (
         <article key={c.id} className={`ops-syn ${c.last.some((l) => !l.ok) ? 'bad' : ''}`}>
@@ -223,25 +226,38 @@ export function MonitorSynthetics({ page }) {
     </>
   );
 }
-function SyntheticForm({ agents, close, saved }) {
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const KIND_TEXT = {
+  check: ['Add a synthetic check', 'One read-only statement (SELECT or WITH … SELECT), run with the database’s monitoring login. For MongoDB, a command such as {"count": "payments"}.', 'SELECT 1', 'Latest payment run is readable'],
+  freshness: ['Add a freshness check', 'A read-only query that returns the newest timestamp of the data you’re waiting for. Hex flags it when today’s data isn’t there by the due time, or the newest row is too old.', "SELECT MAX(loaded_at) FROM stmt.statement_file WHERE statement_type = 'PRIOR_DAY'", 'Prior-day statements loaded'],
+  volume: ['Add a volume check', 'A read-only query that returns a count, usually rows in the last hour. Hex compares it with the same weekday and hour over the last four weeks.', 'SELECT COUNT(*) FROM paymap.cleansed_payment WHERE imported_at >= DATEADD(hour, -1, SYSUTCDATETIME())', 'Payments imported per hour'],
+};
+export function SyntheticForm({ agents, close, saved, kind = 'check' }) {
   const [targets] = useLoad(() => api.get('/api/monitor/targets'), []);
-  const [f, setF] = useState({ name: '', targetId: '', sql: 'SELECT 1', minRows: 1, equals: '', maxMs: 1000, everyMin: 5, sites: ['hex'] });
+  const [f, setF] = useState({ name: '', targetId: '', sql: KIND_TEXT[kind][2], minRows: 1, equals: '', maxMs: kind === 'check' ? 1000 : '', everyMin: kind === 'check' ? 5 : kind === 'freshness' ? 15 : 60, sites: ['hex'],
+    due: '06:00', days: [1, 2, 3, 4, 5], maxAgeMin: '', lowPct: 50, highPct: '' });
   const [msg, setMsg] = useState(null);
   const save = async (e) => {
     e.preventDefault();
-    try { await api.post('/api/synthetics', { name: f.name, targetId: Number(f.targetId), sql: f.sql, expect: { minRows: f.minRows === '' ? null : Number(f.minRows), equals: f.equals || null, maxMs: f.maxMs ? Number(f.maxMs) : null }, everySec: Number(f.everyMin) * 60, sites: f.sites }); saved(); }
+    const options = kind === 'freshness' ? { due: f.due || null, days: f.days, maxAgeMin: f.maxAgeMin ? Number(f.maxAgeMin) : null } : kind === 'volume' ? { lowPct: Number(f.lowPct), highPct: f.highPct ? Number(f.highPct) : null } : {};
+    try { await api.post('/api/synthetics', { kind, options, name: f.name, targetId: Number(f.targetId), sql: f.sql, expect: { minRows: f.minRows === '' ? null : Number(f.minRows), equals: kind === 'check' ? f.equals || null : null, maxMs: f.maxMs ? Number(f.maxMs) : null }, everySec: Number(f.everyMin) * 60, sites: f.sites }); saved(); }
     catch (x) { setMsg(x.message); }
   };
   const site = (id, on) => setF({ ...f, sites: on ? [...f.sites, id] : f.sites.filter((x) => x !== id) });
   return (
-    <Card title="Add a synthetic check" sub="One read-only statement (SELECT or WITH … SELECT), run with the database’s monitoring login. For MongoDB, a command such as {&quot;count&quot;: &quot;payments&quot;}.">
+    <Card title={KIND_TEXT[kind][0]} sub={KIND_TEXT[kind][1]}>
       <form className="ops-form" onSubmit={save}>
-        <Field label="Name"><input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Latest payment run is readable" /></Field>
+        <Field label="Name"><input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={KIND_TEXT[kind][3]} /></Field>
         <Field label="Database"><select required value={f.targetId} onChange={(e) => setF({ ...f, targetId: e.target.value })}><option value="">Choose…</option>{(targets || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
         <Field label="Query"><textarea required rows={3} value={f.sql} onChange={(e) => setF({ ...f, sql: e.target.value })} /></Field>
-        <div className="ops-row3"><Field label="At least this many rows"><input type="number" min="0" value={f.minRows} onChange={(e) => setF({ ...f, minRows: e.target.value })} /></Field>
+        {kind === 'freshness' && <><div className="ops-row3"><Field label="Due by" hint="Hex’s time zone; leave empty to go by age only"><input type="time" value={f.due} onChange={(e) => setF({ ...f, due: e.target.value })} /></Field>
+          <Field label="Or no older than (minutes)" hint="Optional"><input type="number" min="1" value={f.maxAgeMin} onChange={(e) => setF({ ...f, maxAgeMin: e.target.value })} /></Field></div>
+          <fieldset className="ops-checks"><legend>Due on</legend>{WEEKDAYS.map((d, i) => <label key={d}><input type="checkbox" checked={f.days.includes(i)} onChange={(e) => setF({ ...f, days: e.target.checked ? [...f.days, i].sort() : f.days.filter((x) => x !== i) })} />{d}</label>)}</fieldset></>}
+        {kind === 'volume' && <div className="ops-row3"><Field label="Flag below (% of usual)"><input type="number" min="1" max="100" value={f.lowPct} onChange={(e) => setF({ ...f, lowPct: e.target.value })} /></Field>
+          <Field label="Flag above (% of usual)" hint="Optional, e.g. 300"><input type="number" min="100" value={f.highPct} onChange={(e) => setF({ ...f, highPct: e.target.value })} /></Field></div>}
+        {kind === 'check' && <div className="ops-row3"><Field label="At least this many rows"><input type="number" min="0" value={f.minRows} onChange={(e) => setF({ ...f, minRows: e.target.value })} /></Field>
           <Field label="First value equals" hint="Optional"><input value={f.equals} onChange={(e) => setF({ ...f, equals: e.target.value })} /></Field>
-          <Field label="Within (ms)"><input type="number" min="1" value={f.maxMs} onChange={(e) => setF({ ...f, maxMs: e.target.value })} /></Field></div>
+          <Field label="Within (ms)"><input type="number" min="1" value={f.maxMs} onChange={(e) => setF({ ...f, maxMs: e.target.value })} /></Field></div>}
         <Field label="Every (minutes)"><input type="number" min="1" max="1440" value={f.everyMin} onChange={(e) => setF({ ...f, everyMin: e.target.value })} /></Field>
         <fieldset className="ops-checks"><legend>Run from</legend><label><input type="checkbox" checked={f.sites.includes('hex')} onChange={(e) => site('hex', e.target.checked)} />Hex itself</label>
           {agents.map((a) => <label key={a.id}><input type="checkbox" checked={f.sites.includes(`agent:${a.id}`)} onChange={(e) => site(`agent:${a.id}`, e.target.checked)} />Agent {a.name}</label>)}</fieldset>

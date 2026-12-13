@@ -30,8 +30,9 @@ function useWidth() {
 const niceMax = (v) => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); const f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
 const tLabel = (d, span) => (span > 2 * 86400e3 ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
 
-/** points: [[time, value]], from/to: the window, step: seconds between buckets (gaps longer than 2.5 steps break the line). */
-export function LineChart({ points, from, to, step = 60, unit = 'n', threshold = null, height = 150, label, max: fixedMax = null, band = null, events = null }) {
+/** points: [[time, value]], from/to: the window, step: seconds between buckets (gaps longer than 2.5 steps break the line).
+ * band: [[time, lo, hi]] shaded, with points well outside it marked, unless marks (a list of times) says which to mark. */
+export function LineChart({ points, from, to, step = 60, unit = 'n', threshold = null, height = 150, label, max: fixedMax = null, band = null, events = null, marks = null }) {
   const [ref, W] = useWidth();
   const [hover, setHover] = useState(null);
   const pad = { l: 52, r: 12, t: 10, b: 22 }, H = height, iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
@@ -73,7 +74,8 @@ export function LineChart({ points, from, to, step = 60, unit = 'n', threshold =
         {segs.map((s, i) => s.length === 1
           ? <circle key={i} cx={s[0][0]} cy={s[0][1]} r={3} className="hx-dot" />
           : <polyline key={i} points={s.map((p) => p.join(',')).join(' ')} className="hx-line" />)}
-        {band?.length > 1 && pts.filter(([t, v]) => { if (v === null) return false; const b = band.reduce((best, c) => (Math.abs(new Date(c[0]) - t) < Math.abs(new Date(best[0]) - t) ? c : best), band[0]); const pad4 = (b[2] - b[1]) / 4; return v > b[2] + pad4 || v < b[1] - pad4; })
+        {marks && pts.filter(([t, v]) => v !== null && marks.includes(t)).map(([t, v]) => <circle key={t} cx={x(t)} cy={y(v)} r={3.5} className="hx-anom" />)}
+        {!marks && band?.length > 1 && pts.filter(([t, v]) => { if (v === null) return false; const b = band.reduce((best, c) => (Math.abs(new Date(c[0]) - t) < Math.abs(new Date(best[0]) - t) ? c : best), band[0]); const pad4 = (b[2] - b[1]) / 4; return v > b[2] + pad4 || v < b[1] - pad4; })
           .map(([t, v]) => <circle key={t} cx={x(t)} cy={y(v)} r={3.5} className="hx-anom" />)}
         <EventMarks events={events} x={x} t0={t0} t1={t1} top={pad.t} bottom={pad.t + ih} />
         {hover && <g><line x1={x(hover[0])} x2={x(hover[0])} y1={pad.t} y2={pad.t + ih} className="hx-cross" /><circle cx={x(hover[0])} cy={y(hover[1])} r={4.5} className="hx-dot hx-dot-hover" /></g>}

@@ -13,6 +13,7 @@ import { workspacesFor, workspaceOf, AlertsProvider, WorkspaceTabs } from './wor
 import { DexButton } from './dex.jsx';
 import { SpaceChip } from './pages/hex/Share.jsx';
 import { SideNav, TabRow } from './sidenav.jsx';
+import { CommandPalette, PaletteButton } from './palette.jsx';
 
 export const Session = createContext(null);
 export const useSession = () => useContext(Session);
@@ -66,6 +67,7 @@ function Shell() {
         </Routes>
       </main>
       </div>
+      <CommandPalette me={me} />
     </div>
     </AlertsProvider>
   );
@@ -92,6 +94,7 @@ function TopNav({ list, ws }) {
         <form className="hdr-search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/hex/db?q=${encodeURIComponent(q.trim())}`); }}>
           <Icon name="search" size={16} /><input aria-label="Find a database" placeholder="Find a database…" value={q} onChange={(e) => setQ(e.target.value)} />
         </form>
+        <PaletteButton />
         {me.areas.some((a) => a.id === 'hex') && <SpaceChip />}
         <NotifBell unread={me.unread} />
         <div className="hdr-me">

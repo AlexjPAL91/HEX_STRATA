@@ -9,12 +9,14 @@
 import crypto from 'node:crypto';
 import { one, many, q } from '../db.js';
 import { judge } from './collectors/synthetic.js';
+import { freshnessValue as relFresh, volumeValue as relVolume } from './sample-reliability.js';
 
 const H = 3600e3, D = 86400e3;
 const hash = (n) => { n = (n ^ 61) ^ (n >>> 16); n = Math.imul(n, 9); n ^= n >>> 4; n = Math.imul(n, 0x27d4eb2d); n ^= n >>> 15; return (n >>> 0) / 4294967296; };
 
 /** A sample check's result: quick and correct, with yesterday's network blip between the treasury office and GTP. */
 export function sampleSynthetic(s, site, at) {
+  if (s.kind === 'freshness' || s.kind === 'volume') return { ok: true, ms: Math.round(30 + 40 * hash(at.getTime() / 1000 + s.id)), value: s.kind === 'freshness' ? relFresh(s, at) : relVolume(s, at), error: null };
   const t = at.getTime(), k = hash(Math.floor(t / 60000) * 7 + s.id * 131 + site.length * 17);
   const base = { 'Latest payment run is readable': 18, 'Yesterday’s statement balances are in': 140, 'Checkout lookup answers': 9, 'Billing answers': 4 }[s.name] ?? 12;
   const far = site.startsWith('agent:') && s.siteName === 'treasury-office';

@@ -185,3 +185,10 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 - `GET /api/costs?month=`, `PUT /api/costs/:targetId` `{ month, amount, currency, detail }`, `POST /api/costs/sync` (Azure), `PUT /api/costs/settings` `{ creditPrice, currency }` (admins).
 - `GET /api/push/key`, `POST /api/push/subscribe`, `DELETE /api/push/devices/:id`, `PUT /api/push/settings` `{ min }`, `POST /api/push/test`. `POST /api/push/ack` `{ token }` (from the notification; no session).
 - `GET /api/spaces`, `PUT /api/me/space` `{ space }`, `PUT /api/spaces/:id` `{ restricted, colour, about }` (admins).
+
+## Reliability
+- `GET /api/hex/health` (DBAs): `{ state, problems, scheduler, checks, agents, jobs, deliveries, database, process, heartbeat }`. `PUT /api/hex/heartbeat` `{ url, failUrl }` (admins; https; sealed, never returned), `POST /api/hex/heartbeat/test`.
+- Data checks are synthetic checks with `kind: 'freshness' | 'volume'` and `options` (`{ due: 'HH:MM', days: [0-6], maxAgeMin, tz }` or `{ lowPct, highPct }`) on `POST /api/synthetics`. `GET /api/synthetics` gives each a `data` view (arrival per day, or hourly counts with the usual median); runs have a `state` (`ok`, `fail`, `late`, `off`).
+- `GET /api/oncall`: schedules with who's on now and next, five weeks of shifts and cover; policies; the last 30 days' escalations. `POST/PUT/DELETE /api/oncall[/:id]` `{ name, groupId, tz, rotation, handoffDow, handoffTime, startsOn, members }` (DBAs). `POST /api/oncall/:id/overrides` `{ userId, startsAt, endsAt, note }` (yourself; DBAs anyone), `DELETE /api/oncall/overrides/:id`. `POST/PUT/DELETE /api/escalation[/:id]` `{ name, groupId, scheduleId, minSeverity, enabled, steps: [{ afterMin, to: 'oncall' | 'next' | 'user:<id>' | 'group:<id>' }] }` (DBAs).
+- `GET /api/expiries`; `POST /api/expiries` `{ kind, name, expiresAt, targetId, detail, warnDays, ownerGroup }`, `PUT /api/expiries/:id` (found ones: only `warnDays` and `ownerGroup`), `DELETE /api/expiries/:id` (entered ones only) — analysts and DBAs.
+- `GET /api/palette`: the databases, open incidents, saved searches, services and team spaces the command palette offers, scoped to the person.

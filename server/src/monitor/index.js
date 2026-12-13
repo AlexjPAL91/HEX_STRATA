@@ -75,6 +75,9 @@ export const METRICS = {
   jobs_failing: { name: 'Jobs failing', unit: 'n', group: 'Jobs', about: 'Scheduled jobs whose latest run failed (in the last week).' },
   jobs_long: { name: 'Jobs running long', unit: 'n', group: 'Jobs', about: 'Jobs running more than three times as long as usual.' },
   synthetic_failures: { name: 'Synthetic check failures in a row', unit: 'n', group: 'Health', about: 'The longest run of failures of any synthetic check on this database, from any site.' },
+  data_late: { name: 'Data checks late', unit: 'n', group: 'Health', about: 'Data freshness checks whose data hadn’t arrived by its due time, or is older than allowed.' },
+  data_volume_off: { name: 'Data volume checks unusual', unit: 'n', group: 'Health', about: 'Volume checks whose latest count is far from the same weekday and hour over the last four weeks.' },
+  expiring_soon: { name: 'Expiring within 14 days', unit: 'n', group: 'Health', about: 'TLS certificates, database certificates and login passwords on this database that expire within 14 days (or have expired).' },
   backup_log_age_sec: { name: 'Since last log backup', unit: 's', group: 'Backups and replication', about: 'SQL Server log backups, or Oracle archived-log backups.' },
 };
 
@@ -131,7 +134,7 @@ export async function poll(id) {
       res = await col.collect(c, prev, t);
       // jobs and structure, with the same connection and login
       const ex = await extras(t.engine, c, prev?.extras || null).catch(() => null);
-      if (ex) { if (ex.jobs) res.jobs = ex.jobs; if (ex.schema) res.snapshots.schema = ex.schema; res.prev = { ...(res.prev || {}), extras: ex.prev }; }
+      if (ex) { if (ex.jobs) res.jobs = ex.jobs; if (ex.schema) res.snapshots.schema = ex.schema; if (ex.expiries) res.snapshots.expiries = ex.expiries; res.prev = { ...(res.prev || {}), extras: ex.prev }; }
     } catch (e) { error = String(e.message || e).slice(0, 500); }
     finally { if (c) await c.end().catch(() => {}); }
   }
@@ -232,7 +235,7 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
         if (md?.action === 'hold') { await maintLog(md, t, r.severity, r.metric, title, null, at); continue; }
         // something it depends on is down: open it, but hold it back from notifications (it follows from that)
         const held = await (await import('./estate.js')).heldBy(t).catch(() => null);
-        const evidence = r.metric === 'synthetic_failures' && res?.synthetic ? { text: `“${res.synthetic.check}” failed from ${res.synthetic.site === 'hex' ? 'Hex' : 'an agent'}${res.synthetic.error ? `: ${res.synthetic.error}` : ''}.`, items: [] } : evidenceFor(r.metric, res, error);
+        const evidence = ['synthetic_failures', 'data_late', 'data_volume_off'].includes(r.metric) && res?.synthetic ? { text: `“${res.synthetic.check}” ${r.metric === 'synthetic_failures' ? 'failed' : 'was flagged'} from ${res.synthetic.site === 'hex' ? 'Hex' : 'an agent'}${res.synthetic.error ? `: ${res.synthetic.error}` : ''}.`, items: [] } : evidenceFor(r.metric, res, error);
         const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen, kind, normal, evidence, maint_id, maint_action, held_by, held_reason)
           VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT DO NOTHING RETURNING *`,
           [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, at, r.kind === 'logs' ? 'threshold' : r.kind, normal ? JSON.stringify({ lo: normal.lo, hi: normal.hi, mean: normal.mean }) : null, evidence ? JSON.stringify(evidence) : null,
@@ -294,6 +297,7 @@ export async function tick({ concurrency = 4 } = {}) {
     const estate = await import('./estate.js');
     await estate.syntheticTick().catch((e) => console.error('synthetics', e.message));
     await estate.releaseHeld().catch((e) => console.error('held', e.message));
+    await (await import('./oncall.js')).escalationTick().catch((e) => console.error('escalation', e.message));
     const due = await many(`SELECT id FROM mon_targets WHERE enabled AND mode IN ('direct', 'sample') AND (last_poll IS NULL OR last_poll + make_interval(secs => interval_sec) <= now() + interval '2 seconds') ORDER BY last_poll NULLS FIRST`);
     if (!due.length) return 'Nothing due';
     let i = 0, down = 0;

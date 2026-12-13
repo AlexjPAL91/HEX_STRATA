@@ -72,13 +72,57 @@ export { runCheck, judge };
 async function streaks(checkIds) {
   if (!checkIds.length) return [];
   return many(`SELECT check_id, site, count(*)::int AS fails FROM (
-      SELECT r.check_id, r.site, r.ok, sum(CASE WHEN r.ok THEN 1 ELSE 0 END) OVER (PARTITION BY r.check_id, r.site ORDER BY r.at DESC) AS oks
+      SELECT r.check_id, r.site, (r.ok OR r.state IN ('late', 'off')) AS ok, sum(CASE WHEN r.ok OR r.state IN ('late', 'off') THEN 1 ELSE 0 END) OVER (PARTITION BY r.check_id, r.site ORDER BY r.at DESC) AS oks
       FROM mon_synthetic_runs r WHERE r.check_id = ANY($1) AND r.at > now() - interval '2 days') x WHERE oks = 0 AND NOT ok GROUP BY 1, 2`, [checkIds]);
 }
 
 /** Store a run, then let the alert rules see the database's worst streak of failures. */
+// ---- data freshness and volume
+const tzOf = async () => (await import('../config.js')).config.timezone || 'America/New_York';
+/** Was the data there in time? `value` is the newest timestamp the check returned. */
+export async function judgeFreshness(check, value, at) {
+  const o = check.options || {};
+  const v = value ? new Date(value) : null;
+  if (!v || Number.isNaN(v.getTime())) return { state: 'late', error: 'The check returned no timestamp: no data at all.' };
+  if (o.maxAgeMin && at - v > o.maxAgeMin * 60e3) return { state: 'late', error: `The newest row is ${Math.round((at - v) / 60e3)} min old; allowed ${o.maxAgeMin} min.` };
+  if (o.due) {
+    const { partsIn, zoned } = await import('./holidays.js');
+    const tz = o.tz || await tzOf();
+    const p = partsIn(at, tz), [hh, mm] = o.due.split(':').map(Number);
+    const days = o.days?.length ? o.days : [0, 1, 2, 3, 4, 5, 6];
+    if (days.includes(p.weekday) && p.h * 60 + p.mi >= hh * 60 + mm && v < zoned(p.y, p.m, p.d, 0, 0, tz)) return { state: 'late', error: `Nothing from today yet; it was due by ${o.due}. The newest is from ${v.toISOString().slice(0, 16).replace('T', ' ')} UTC.` };
+  }
+  return { state: 'ok', error: null };
+}
+/** Is the count usual? Compared with the median of the same weekday and hour over the last four weeks. */
+export async function judgeVolume(check, value, site, at) {
+  const o = check.options || {}, n = Number(value);
+  if (value === null || value === undefined || Number.isNaN(n)) return { state: 'fail', error: 'The check didn’t return a number.' };
+  const tz = o.tz || await tzOf();
+  const { partsIn } = await import('./holidays.js');
+  const p = partsIn(at, tz);
+  const hist = (await many(`SELECT at, value FROM mon_synthetic_runs WHERE check_id = $1 AND site = $2 AND at > $3::timestamptz - interval '29 days' AND at < $3::timestamptz - interval '6 days' AND state = 'ok'`, [check.id, site, at]))
+    .filter((r) => { const q2 = partsIn(new Date(r.at), tz); return q2.weekday === p.weekday && q2.h === p.h; }).map((r) => Number(r.value)).filter((x) => !Number.isNaN(x)).sort((a, b) => a - b);
+  if (hist.length < 2) return { state: 'ok', error: null, learning: true };
+  const med = hist[Math.floor(hist.length / 2)];
+  if (med < (o.minUsual ?? 10)) return { state: 'ok', error: null };
+  const low = o.lowPct ?? 50, high = o.highPct ?? null;
+  if (n < (med * low) / 100) return { state: 'off', error: `${n.toLocaleString('en-US')}: usually about ${Math.round(med).toLocaleString('en-US')} at this hour on this weekday (under ${low}%).` };
+  if (high && n > (med * high) / 100) return { state: 'off', error: `${n.toLocaleString('en-US')}: usually about ${Math.round(med).toLocaleString('en-US')} at this hour on this weekday (over ${high}%).` };
+  return { state: 'ok', error: null };
+}
+/** Data checks on a database: how many are late, and how many unusual, going by each one's latest result. */
+async function dataMetrics(targetId) {
+  const rows = await many(`SELECT s.kind, (SELECT state FROM mon_synthetic_runs r WHERE r.check_id = s.id ORDER BY r.at DESC LIMIT 1) AS state FROM mon_synthetics s WHERE s.target_id = $1 AND s.enabled AND s.kind <> 'check'`, [targetId]);
+  if (!rows.length) return {};
+  return { data_late: rows.filter((r) => r.kind === 'freshness' && r.state === 'late').length, data_volume_off: rows.filter((r) => r.kind === 'volume' && r.state === 'off').length };
+}
+
 export async function recordRun(check, site, r, at = new Date(), opts = {}) {
-  await q('INSERT INTO mon_synthetic_runs (check_id, site, at, ok, ms, value, error) VALUES ($1, $2, $3, $4, $5, $6, $7)', [check.id, site, at, r.ok, r.ms ?? null, r.value ?? null, r.error ? String(r.error).slice(0, 900) : null]);
+  let state = r.ok ? 'ok' : 'fail';
+  if (r.ok && check.kind === 'freshness') { const j = await judgeFreshness(check, r.value, at); state = j.state; if (j.error) r = { ...r, ok: false, error: j.error }; }
+  if (r.ok && check.kind === 'volume') { const j = await judgeVolume(check, r.value, site, at); state = j.state; if (j.error) r = { ...r, ok: false, error: j.error }; }
+  await q('INSERT INTO mon_synthetic_runs (check_id, site, at, ok, ms, value, error, state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [check.id, site, at, r.ok, r.ms ?? null, r.value ?? null, r.error ? String(r.error).slice(0, 900) : null, state]);
   const ids = (await many('SELECT id FROM mon_synthetics WHERE target_id = $1 AND enabled', [check.target_id])).map((x) => x.id);
   const st = await streaks(ids);
   const worst = st.reduce((a, s) => Math.max(a, s.fails), 0);
@@ -86,7 +130,9 @@ export async function recordRun(check, site, r, at = new Date(), opts = {}) {
   const { evaluate } = await import('./index.js');
   const failing = st.filter((s) => s.fails === worst && worst > 0)[0];
   const evidence = failing ? { synthetic: { check: (await one('SELECT name FROM mon_synthetics WHERE id = $1', [failing.check_id]))?.name, site: failing.site, error: r.error } } : null;
-  await evaluate(t, { synthetic_failures: worst }, at, null, evidence, { quiet: opts.quiet ?? t.mode === 'sample' });
+  const data = await dataMetrics(t.id);
+  const dataEvidence = state === 'late' || state === 'off' ? { synthetic: { check: check.name, site, error: r.error } } : evidence;
+  await evaluate(t, { synthetic_failures: worst, ...data }, at, null, dataEvidence || evidence, { quiet: opts.quiet ?? t.mode === 'sample' });
   return worst;
 }
 
@@ -97,6 +143,9 @@ export async function syntheticTick(now = new Date()) {
   const checks = await many(`SELECT s.*, t.engine, t.mode, t.name AS target FROM mon_synthetics s JOIN mon_targets t ON t.id = s.target_id
     WHERE s.enabled AND t.enabled AND (('hex' = ANY(s.sites) AND t.mode = 'direct') OR t.mode = 'sample')`);
   if (!checks.length) return 0;
+  // sample agents that only run checks stay online while the samples run
+  const sampleSites = [...new Set(checks.filter((c) => c.mode === 'sample').flatMap((c) => c.sites).filter((x) => x.startsWith('agent:')).map((x) => Number(x.slice(6))))];
+  if (sampleSites.length) await q("UPDATE mon_agents SET last_seen = $2 WHERE id = ANY($1) AND sample AND last_seen > $2::timestamptz - interval '1 day'", [sampleSites, now]);
   const last = await many(`SELECT check_id, site, max(at) AS at FROM mon_synthetic_runs WHERE check_id = ANY($1) GROUP BY 1, 2`, [checks.map((c) => c.id)]);
   const lastOf = (id, site) => last.find((l) => l.check_id === id && l.site === site)?.at;
   let n = 0;
@@ -395,7 +444,11 @@ export async function runScan(id) {
 // ======================================================================= routes
 const syntheticBody = z.object({ name: z.string().trim().min(1).max(120), targetId: z.coerce.number().int().positive(), sql: z.string().min(1).max(4000),
   expect: z.object({ minRows: z.coerce.number().int().min(0).max(100000).nullable().optional(), equals: z.string().max(200).nullable().optional(), maxMs: z.coerce.number().int().min(1).max(600000).nullable().optional() }).default({}),
-  everySec: z.coerce.number().int().min(60).max(86400).default(300), sites: z.array(z.string().regex(/^(hex|agent:\d+)$/)).min(1).max(10).default(['hex']), enabled: z.boolean().default(true) });
+  everySec: z.coerce.number().int().min(60).max(86400).default(300), sites: z.array(z.string().regex(/^(hex|agent:\d+)$/)).min(1).max(10).default(['hex']), enabled: z.boolean().default(true),
+  kind: z.enum(['check', 'freshness', 'volume']).default('check'),
+  options: z.object({ due: z.string().regex(/^[0-2]\d:[0-5]\d$/).nullable().optional(), days: z.array(z.number().int().min(0).max(6)).max(7).optional(), maxAgeMin: z.coerce.number().int().min(1).max(100000).nullable().optional(),
+    lowPct: z.coerce.number().min(1).max(100).optional(), highPct: z.coerce.number().min(100).max(10000).nullable().optional(), minUsual: z.coerce.number().min(0).optional(), tz: z.string().max(60).optional() }).default({}) })
+  .refine((b) => b.kind !== 'freshness' || b.options.due || b.options.maxAgeMin, { message: 'A freshness check needs a due time or a maximum age.' });
 const serviceBody = z.object({ name: z.string().trim().min(1).max(120), about: z.string().max(500).default(''), targetIds: z.array(z.coerce.number().int().positive()).max(50).default([]),
   needs: z.enum(['all', 'any']).default('all'), ownerGroup: z.string().uuid().nullable().optional(), statusPage: z.enum(['off', 'internal', 'public']).default('off'), position: z.coerce.number().int().default(0) });
 
@@ -496,16 +549,48 @@ export default async function estateRoutes(app, { member, analyst, dba }) {
     const scope = await scopeFor(req);
     const rows = (await many(`SELECT s.*, t.name AS target, t.engine FROM mon_synthetics s JOIN mon_targets t ON t.id = s.target_id ORDER BY t.name, s.name`)).filter((s) => inScope(scope, s.target_id));
     const ids = rows.map((r) => r.id);
-    const lastRuns = ids.length ? await many(`SELECT DISTINCT ON (check_id, site) check_id, site, at, ok, ms, value, error FROM mon_synthetic_runs WHERE check_id = ANY($1) ORDER BY check_id, site, at DESC`, [ids]) : [];
+    const lastRuns = ids.length ? await many(`SELECT DISTINCT ON (check_id, site) check_id, site, at, ok, ms, value, error, state FROM mon_synthetic_runs WHERE check_id = ANY($1) ORDER BY check_id, site, at DESC`, [ids]) : [];
     const hist = ids.length ? await many(`SELECT check_id, site, date_bin('1 hour', at, TIMESTAMPTZ '2000-01-01') AS h, count(*)::int AS n, count(*) FILTER (WHERE ok)::int AS good, avg(ms) AS ms
       FROM mon_synthetic_runs WHERE check_id = ANY($1) AND at > now() - interval '24 hours' GROUP BY 1, 2, 3 ORDER BY 3`, [ids]) : [];
     const st = await streaks(ids);
+    // data checks: when each day's data arrived (freshness), and the count against what's usual (volume)
+    const dataViews = {};
+    const { partsIn } = await import('./holidays.js');
+    const tz = await tzOf();
+    for (const s of rows.filter((x) => x.kind !== 'check')) {
+      const runs = await many(`SELECT site, at, value, state, error FROM mon_synthetic_runs WHERE check_id = $1 AND at > now() - interval '${s.kind === 'volume' ? 35 : 14} days' ORDER BY at`, [s.id]);
+      if (s.kind === 'freshness') {
+        const byDay = new Map();
+        for (const r of runs) {
+          const p = partsIn(new Date(r.at), tz), key = `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+          const d = byDay.get(key) || { day: key, weekday: p.weekday, arrivedAt: null, late: false, checks: 0 };
+          d.checks++;
+          const v = r.value ? new Date(r.value) : null;
+          if (v && !d.arrivedAt) { const vp = partsIn(v, tz); if (`${vp.y}-${String(vp.m).padStart(2, '0')}-${String(vp.d).padStart(2, '0')}` === key) d.arrivedAt = v; }
+          if (r.state === 'late') d.late = true;
+          byDay.set(key, d);
+        }
+        dataViews[s.id] = { tz, days: [...byDay.values()] };
+      } else {
+        const hourly = new Map();
+        for (const r of runs.filter((x) => Date.now() - new Date(x.at) < 7 * 86400e3)) { const h = new Date(Math.floor(new Date(r.at) / 3600e3) * 3600e3).toISOString(); const cur = hourly.get(h); if (!cur || new Date(r.at) > cur.at) hourly.set(h, { at: new Date(r.at), value: Number(r.value), state: r.state }); }
+        // what's usual for each hour: the lowest and highest of the same weekday and hour over the four weeks before
+        const slot = new Map();
+        for (const r of runs) { if (r.state !== 'ok') continue; const p = partsIn(new Date(r.at), tz); const k = `${p.weekday}:${p.h}`; (slot.get(k) || slot.set(k, []).get(k)).push({ t: new Date(r.at).getTime(), v: Number(r.value) }); }
+        dataViews[s.id] = { tz, lowPct: s.options?.lowPct ?? 50, highPct: s.options?.highPct ?? null, points: [...hourly.values()].map((x) => {
+          const p = partsIn(x.at, tz), prior = (slot.get(`${p.weekday}:${p.h}`) || []).filter((y) => y.t < x.at.getTime() - 6 * 86400e3 && y.t > x.at.getTime() - 29 * 86400e3).map((y) => y.v);
+          const srt = prior.sort((m, n) => m - n);
+          return { at: x.at, value: x.value, off: x.state === 'off', usual: srt.length ? srt[Math.floor(srt.length / 2)] : null };
+        }) };
+      }
+    }
     const names = {};
     for (const s of new Set(rows.flatMap((r) => r.sites))) names[s] = await siteName(s);
     const canSeeSql = ['analyst', 'dba'].includes(req.hexRole);
     return { sites: Object.entries(names).map(([id, name]) => ({ id, name })), agents: await many('SELECT id, name FROM mon_agents WHERE enabled ORDER BY name'),
-      items: rows.map((s) => ({ id: s.id, name: s.name, targetId: s.target_id, target: s.target, engine: s.engine, sql: canSeeSql ? s.sql : undefined, expect: s.expect, everySec: s.every_sec, sites: s.sites, enabled: s.enabled,
-        last: lastRuns.filter((r) => r.check_id === s.id).map((r) => ({ site: r.site, siteName: names[r.site], at: r.at, ok: r.ok, ms: r.ms, value: r.value, error: r.error, fails: st.find((x) => x.check_id === s.id && x.site === r.site)?.fails || 0 })),
+      items: rows.map((s) => ({ id: s.id, name: s.name, kind: s.kind, options: s.options, targetId: s.target_id, target: s.target, engine: s.engine, sql: canSeeSql ? s.sql : undefined, expect: s.expect, everySec: s.every_sec, sites: s.sites, enabled: s.enabled,
+        data: dataViews[s.id],
+        last: lastRuns.filter((r) => r.check_id === s.id).map((r) => ({ site: r.site, siteName: names[r.site], at: r.at, ok: r.ok, ms: r.ms, value: r.value, error: r.error, state: r.state, fails: st.find((x) => x.check_id === s.id && x.site === r.site)?.fails || 0 })),
         hours: hist.filter((h) => h.check_id === s.id).map((h) => ({ site: h.site, at: h.h, n: h.n, good: h.good, ms: h.ms === null ? null : Number(h.ms) })) })) };
   });
   const saveSynthetic = async (req, id) => {
@@ -515,9 +600,9 @@ export default async function estateRoutes(app, { member, analyst, dba }) {
     const sql = checkSql(t.engine, b.sql);
     // Snowflake: a query needs a warehouse, which then bills for at least a minute; once an hour at most
     if (t.engine === 'snowflake' && b.everySec < 3600) throw badRequest('On Snowflake a check starts a warehouse, so run it once an hour at most.');
-    const v = [b.name, b.targetId, sql, JSON.stringify(b.expect), b.everySec, b.sites, b.enabled];
-    const s = id ? await one('UPDATE mon_synthetics SET name = $2, target_id = $3, sql = $4, expect = $5, every_sec = $6, sites = $7, enabled = $8 WHERE id = $1 RETURNING id', [id, ...v])
-      : await one('INSERT INTO mon_synthetics (name, target_id, sql, expect, every_sec, sites, enabled, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id', [...v, req.user.id]);
+    const v = [b.name, b.targetId, sql, JSON.stringify(b.expect), b.everySec, b.sites, b.enabled, b.kind, JSON.stringify(b.options)];
+    const s = id ? await one('UPDATE mon_synthetics SET name = $2, target_id = $3, sql = $4, expect = $5, every_sec = $6, sites = $7, enabled = $8, kind = $9, options = $10 WHERE id = $1 RETURNING id', [id, ...v])
+      : await one('INSERT INTO mon_synthetics (name, target_id, sql, expect, every_sec, sites, enabled, kind, options, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id', [...v, req.user.id]);
     if (!s) throw notFound();
     await logActivity(req, 'Hex', id ? 'Changed a synthetic check' : 'Added a synthetic check', `${b.name} on ${t.name}`);
     return { id: s.id };

@@ -21,7 +21,7 @@ export async function runCheck(engine, c, check) {
 export function judge(check, rows, ms) {
   const e = check.expect || {};
   const first = rows?.[0] ? Object.values(rows[0])[0] : null;
-  const value = first === null || first === undefined ? null : String(first).slice(0, 200);
+  const value = first === null || first === undefined ? null : first instanceof Date ? first.toISOString() : String(first).slice(0, 200);
   if (e.minRows !== undefined && e.minRows !== null && (rows?.length || 0) < e.minRows) return { ok: false, ms, value, error: `Returned ${rows?.length || 0} rows; expected at least ${e.minRows}.` };
   if (e.equals !== undefined && e.equals !== null && e.equals !== '' && String(value) !== String(e.equals)) return { ok: false, ms, value, error: `Returned ${value}; expected ${e.equals}.` };
   if (e.maxMs && ms > e.maxMs) return { ok: false, ms, value, error: `Took ${ms} ms; the limit is ${e.maxMs} ms.` };

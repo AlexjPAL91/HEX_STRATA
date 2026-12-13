@@ -37,6 +37,11 @@ services:
         sync: false
       - key: HEX_ARCHIVE_S3_SECRET
         sync: false
+      # Optional: a heartbeat check in an outside service, so someone hears if Hex itself stops; can also be set in Hex
+      - key: HEX_HEARTBEAT_URL
+        sync: false
+      - key: HEX_HEARTBEAT_FAIL_URL
+        sync: false
       # Optional: text messages and calls for alerts (Twilio); can also be set in Hex
       - key: TWILIO_ACCOUNT_SID
         sync: false

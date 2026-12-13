@@ -24,7 +24,7 @@ export async function connect(t, password) {
     ssl: t.ssl === 'disable' ? undefined : t.ssl === 'verify' ? { rejectUnauthorized: true } : t.ssl === 'require' ? { rejectUnauthorized: false } : undefined,
     connectAttributes: { program_name: 'Hex monitor' }, dateStrings: false, supportBigNumbers: true, bigNumberStrings: false, multipleStatements: false });
   await conn.query("SET SESSION sql_mode = ''").catch(() => {});
-  return { query: async (q, p = []) => { const [rows] = await conn.query({ sql: `${TAG} ${q}`, timeout: 20000 }, p); return Array.isArray(rows) ? rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.toLowerCase(), v]))) : []; }, end: () => conn.end() };
+  return { query: async (q, p = []) => { const [rows] = await conn.query({ sql: `${TAG} ${q}`, timeout: 20000 }, p); return Array.isArray(rows) ? rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.toLowerCase(), v]))) : []; }, end: () => conn.end(), peerSocket: () => conn.connection?.stream };
 }
 
 export function waitClass(command, state, lockWait) {

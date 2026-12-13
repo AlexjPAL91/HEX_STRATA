@@ -20,6 +20,9 @@ export async function afterRecordOps(t, at, res, before = {}) {
   if (res?.jobs) Object.assign(extra, await storeJobs(t, res.jobs, at));
   else { const { jobMetrics } = await import('./estate.js'); Object.assign(extra, await jobMetrics(t.id, at)); }
   if (res?.snapshots?.schema && before.schema) await schemaDiff(t, at, before.schema, res.snapshots.schema);
+  const rel = await import('./reliability.js');
+  if (Array.isArray(res?.snapshots?.expiries)) await rel.storeExpiries(t, res.snapshots.expiries, at);
+  extra.expiring_soon = await rel.expiringCount(t.id, at);
   return extra;
 }
 

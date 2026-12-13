@@ -1,5 +1,6 @@
 // What Hex reads besides health, with the same monitoring login: scheduled jobs and their runs (every check, only
 // runs since the last one), and the database's structure (tables, columns and indexes, once an hour).
+// Also expiry dates (TLS and database certificates, login passwords), hourly.
 // Hex and the agent both call extras(engine, connection, prev) after collect(); this file is the same in both.
 import crypto from 'node:crypto';
 import { soft, num } from './common.js';
@@ -20,6 +21,10 @@ export async function extras(engine, c, prev = null, now = Date.now()) {
       out.schema = { at: new Date(now), hash, tables, truncated: Object.values(tables).reduce((a, t) => a + Object.keys(t.cols).length, 0) >= MAX_COLUMNS };
       out.prev.schemaAt = now;
     }
+    // expiry dates, on the same hourly beat: the server's TLS certificate, database certificates and login passwords
+    const exp = await soft(EXPIRIES[engine]?.(q, c), null);
+    const cert = tlsCert(c);
+    if (exp || cert) out.expiries = [...(cert ? [cert] : []), ...(exp || [])];
   }
   return out;
 }
@@ -140,5 +145,41 @@ const SCHEMA = {
       add(out, `${r.schema_name}.${r.table_name}`, r.column_name, ty);
     }
     return out;
+  },
+};
+
+// ---- expiry dates
+/** The certificate the database presented when this connection was made over TLS, if it was. */
+function tlsCert(c) {
+  const sock = c?.connection?.stream || c?.peerSocket?.() || null;
+  const pc = sock?.getPeerCertificate?.();
+  if (!pc?.valid_to) return null;
+  const cn = pc.subject?.CN || '';
+  return { key: `tls:${pc.fingerprint256 || pc.serialNumber}`, kind: 'tls', name: `TLS certificate${cn ? ` (${cn})` : ''}`, expiresAt: new Date(pc.valid_to),
+    detail: `Presented by the database server; issued by ${pc.issuer?.O || pc.issuer?.CN || 'unknown'}.` };
+}
+const iso = (d) => (d ? new Date(d) : null);
+const EXPIRIES = {
+  // logins with VALID UNTIL; pg_roles shows it to any login
+  async postgres(q) {
+    return (await q(`SELECT rolname AS n, rolvaliduntil AS v FROM pg_roles WHERE rolcanlogin AND rolvaliduntil IS NOT NULL AND rolvaliduntil < 'infinity' LIMIT 200`))
+      .map((r) => ({ key: `password:${r.n}`, kind: 'password', name: `Password for login ${r.n}`, expiresAt: iso(r.v), detail: 'VALID UNTIL on the login. After it, the login can’t sign in with its password.' }));
+  },
+  // SQL Server: certificates in master (endpoints, TDE, backups) and SQL logins with CHECK_EXPIRATION (VIEW SERVER STATE + VIEW ANY DEFINITION)
+  async sqlserver(q) {
+    const out = [];
+    for (const r of await q(`SELECT name AS n, expiry_date AS v, subject AS s, pvt_key_encryption_type_desc AS p FROM master.sys.certificates WHERE name NOT LIKE '##%'`))
+      out.push({ key: `db_cert:${r.n}`, kind: 'db_cert', name: `Certificate ${r.n}`, expiresAt: iso(r.v), detail: `In master${r.s ? `; subject ${r.s}` : ''}. Used by endpoints, TDE or backup encryption: renew it before it lapses.` });
+    for (const r of await q(`SELECT name AS n, CAST(LOGINPROPERTY(name, 'DaysUntilExpiration') AS int) AS d FROM sys.sql_logins WHERE is_expiration_checked = 1 AND is_disabled = 0`))
+      if (r.d !== null && r.d !== undefined) out.push({ key: `password:${r.n}`, kind: 'password', name: `Password for login ${r.n}`, expiresAt: new Date(Date.now() + Number(r.d) * 86400e3), detail: 'The login has CHECK_EXPIRATION on; Windows password policy sets when it lapses.' });
+    return out;
+  },
+  async oracle(q) {
+    return (await q(`SELECT username AS n, expiry_date AS v FROM dba_users WHERE expiry_date IS NOT NULL AND account_status = 'OPEN' AND oracle_maintained = 'N'`))
+      .map((r) => ({ key: `password:${r.n}`, kind: 'password', name: `Password for ${r.n}`, expiresAt: iso(r.v), detail: 'The profile’s PASSWORD_LIFE_TIME sets this.' }));
+  },
+  async mysql(q) {
+    return (await q(`SELECT user AS u, host AS h, password_last_changed AS c, password_lifetime AS l FROM mysql.user WHERE password_lifetime IS NOT NULL AND password_lifetime > 0 AND account_locked = 'N'`))
+      .map((r) => ({ key: `password:${r.u}@${r.h}`, kind: 'password', name: `Password for ${r.u}@${r.h}`, expiresAt: new Date(new Date(r.c).getTime() + Number(r.l) * 86400e3), detail: 'PASSWORD EXPIRE INTERVAL on the account.' }));
   },
 };

@@ -435,6 +435,8 @@ export async function loadSamples(log = () => {}) {
     log('sample search, estate and governance');
     for (const x of targets) x[0] = await one('SELECT * FROM mon_targets WHERE id = $1', [x[0].id]);
     await (await import('./sample-ops.js')).loadOps(targets, now, made);
+    log('sample on-call, data checks and expiry dates');
+    await (await import('./sample-reliability.js')).loadReliability(targets, now, made);
     await setState({ state: 'ready', at: new Date(), made });
     return { loaded: targets.length };
   } catch (e) {
@@ -486,6 +488,7 @@ export async function removeSamples() {
   await (await import('./sample-wave4.js')).removeWave4(st.made);
   await (await import('./sample-maint.js')).removeMaintenance();
   await (await import('./sample-ops.js')).removeOps(st.made);
+  await (await import('./sample-reliability.js')).removeReliability();
   await q("DELETE FROM mon_problems WHERE NOT EXISTS (SELECT 1 FROM mon_targets t WHERE t.id = mon_problems.target_id)");
   await setState({ state: 'none', at: new Date() });
   return { removed: n };

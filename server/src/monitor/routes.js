@@ -357,6 +357,8 @@ export default async function monitorRoutes(app) {
   await (await import('./notify.js')).default(app, { member, analyst, dba });
   await (await import('./report.js')).default(app, { member, analyst, dba });
   await (await import('./ops-routes.js')).default(app, { member, analyst, dba });
+  await (await import('./oncall.js')).default(app, { member, analyst, dba });
+  await (await import('./reliability.js')).default(app, { member, analyst, dba });
   await (await import('./estate.js')).default(app, { member, analyst, dba });
   await (await import('./govern.js')).default(app, { member, analyst, dba });
   await (await import('./spaces.js')).default(app, { member, analyst, dba });
