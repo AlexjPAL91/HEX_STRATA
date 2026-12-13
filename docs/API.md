@@ -115,6 +115,22 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 | POST | /api/monitor/fixes/:id/approve \| reject | DBA, not the asker | Decide, with `{ note }`; approval runs it (fix login, agent, or by hand) |
 | POST | /api/monitor/fixes/:id/done | DBA | Mark an approved fix run by hand |
 
+## SLOs, notification channels and the weekly report
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | /api/slo | any | Every database's SLOs: tier, attainment, budget left, a daily burn-down, when it runs out at the recent pace |
+| GET | /api/slo/:id | any | One database's |
+| PUT | /api/slo/settings | DBA | `{ tiers: { 1, 2, 3: { name, avail, latencyMs, latencyPct, days, examples } }, defaultTier, maintenanceCounts }` |
+| PUT | /api/monitor/targets/:id/tier | DBA | `{ tier: 1 \| 2 \| 3 }` |
+| GET | /api/notify/channels | DBA | Shared destinations (no secrets), email and Twilio status, the public URL, the last 60 deliveries |
+| POST / PUT / DELETE | /api/notify/channels[/:id] | admin | `{ kind: teams \| slack \| webhook \| pagerduty, name, url \| routingKey, signingSecret?, minSeverity, targetIds, groupId, onClear, security, enabled }` |
+| POST | /api/notify/channels/:id/test | DBA | Send a test message |
+| PUT | /api/notify/sms | admin | `{ sid, token, from }` for Twilio, or `{ clear: true }` |
+| GET / PUT | /api/me/channels | any | Your email, text and call choices `{ emailOn, emailMin, phone, smsOn, smsMin, callOn }` |
+| POST | /api/me/channels/test | any | Send yourself a test on each channel you turned on |
+| GET | /api/monitor/weekly?week= | any | The weekly report for the week holding that date (saved weeks come from the archive) and the last 12 weeks |
+| GET / PUT | /api/me/weekly | any | `{ weekly: true }` to get it every Monday |
+
 ## Planned maintenance
 | Method | Path | Who | What |
 |---|---|---|---|

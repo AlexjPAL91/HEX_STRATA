@@ -25,6 +25,13 @@ services:
       # Build pipelines report releases to the maintenance calendar (POST /api/hooks/deploy)
       - key: DEPLOY_WEBHOOK_SECRET
         generateValue: true
+      # Optional: text messages and calls for alerts (Twilio); can also be set in Hex
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_FROM
+        sync: false
       # Neon connection string, e.g. postgres://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require
       - key: DATABASE_URL
         sync: false

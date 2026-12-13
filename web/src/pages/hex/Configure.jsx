@@ -1,5 +1,6 @@
 // Configure: each person's own settings. What alerts reach them, Dex's daily digest, and linking Teams and Slack.
 import { useEffect, useState } from 'react';
+import { MyChannels } from './Channels.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api.js';
 import { Hero, Card, Notice, Field, Loading, Tabs, useLoad } from '../../components/ui.jsx';
@@ -37,6 +38,7 @@ export function ConfigAlerts({ page }) {
           <div className="tabs"><button className="btn" onClick={now} disabled={busy}><Icon name="spark" size={15} />{busy ? 'Writing it…' : 'Send me one now'}</button><Link className="btn" to="/hex/digest">Past digests</Link></div>
         </Card>
       </div>
+      <MyChannels />
     </>
   );
 }

@@ -102,6 +102,29 @@ Holidays are worked out from their rules: fixed dates, "third Monday", Easter, a
 
 Code: `server/src/monitor/maintenance.js` (repeats, the workflow, freezes, the routes and the tick), `holidays.js`, `sample-maint.js`, migration `009_maintenance.sql`; web `pages/hex/Maintenance.jsx`. Tests: `server/test/11-maintenance.test.js`.
 
+## SLOs (Monitoring › SLOs)
+Each database has a **tier**, and each tier has targets over a rolling window (the defaults, editable by DBAs):
+
+| Tier | Up | Answers within | Window |
+|---|---|---|---|
+| 1, business critical (orders, billing, ERP) | 99.95% of checks | 250 ms for 95% of checks | 30 days |
+| 2, important (the default for a database without a tier) | 99.9% | 500 ms for 95% | 30 days |
+| 3, everything else | 99.5% | 1 s for 95% | 30 days |
+
+Every check is counted by the hour (`mon_slo_hours`): did it answer, and did it answer within the tier's time. Checks during planned maintenance are left out (a switch under *Tiers and targets* counts them instead). The **error budget** is the bad checks the target allows over a whole window. A database is *at risk* with under a quarter of a budget left or when the last week's pace uses it up within a week, and *budget used up* when it's gone. Each database shows a burn-down per objective, with the last week's pace carried forward, and bad checks per day.
+
+**Burn-rate alerts** (starter rules, migration `010_slo.sql`): *SLO budget burning fast* when the last hour used the budget 14.4 times faster than the target allows (about 2% of a month's budget in an hour) for 5 minutes, critical; *SLO budget burning* at 6 times over six hours for 15 minutes, warning. Windows are whole hours. The burn rates are metrics, so they chart like any other. Code: `monitor/slo.js`, `sample-slo.js`; web `pages/hex/Slo.jsx`.
+
+## Notification channels (Admin › Notification channels)
+Besides the bell, alerts go to:
+- **Shared destinations**, which admins add and DBAs test: **Microsoft Teams** (an Adaptive Card through a channel's Workflows webhook), **Slack** (an incoming webhook), **PagerDuty** (Events API v2: an alert triggers an incident, clearing resolves it, keyed by the Hex incident), and **webhooks** (JSON, signed with `X-Hex-Signature: sha256=HMAC(secret, "timestamp.body")` and `X-Hex-Timestamp`). Each has the lowest severity it takes, optional databases and owner group, whether it hears when an incident clears, and whether it gets security signals. Addresses and keys are encrypted with `MONITOR_KEY` and never sent back to the browser.
+- **Personal channels**, which each person chooses under *Configure › Alerts and digest*: **email** (Hex's SMTP settings), **text messages** and **phone calls** (Twilio; calls only for critical alerts, at most 20 texts and calls per person an hour), each with its own lowest severity. They follow the same alert routes, personal mutes and lowest severity as the bell.
+
+Teams, Slack and email carry **Acknowledge**, **Ask Dex** and **Open in Hex** links. Acknowledge opens the incident and asks for one click (a link alone never acknowledges anything); Ask Dex opens Dex on the incident. The links use `PUBLIC_URL`. During planned maintenance, a window's alert workflow decides first; alerts it sends to the owner and approver only also reach their email, texts and calls. Sample databases send nothing. Every delivery is in the log on that page. Twilio can be set there (encrypted) or with `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM`. Code: `monitor/notify.js`, migration `011_channels.sql`; web `pages/hex/Channels.jsx`.
+
+## Weekly report (Monitoring › Weekly report)
+Monday to Sunday in Hex's time zone: a headline in words; incidents (critical and warning), average time to acknowledge and to resolve, time down; releases and security signals, each against the week before; each database's SLO for the week and its budget; the longest incidents and the problems with their causes; maintenance that ran (with outcomes) and next week's, with freezes; what was pushed; storage running out within 90 days. Pick any of the last 12 weeks, or this week so far. **Print** gives a clean page. Every Monday after 7 AM the *Weekly report* job saves last week's report and sends it, by email and the bell, to everyone who chose *Send it to me every Monday*. Code: `monitor/report.js`; web `pages/hex/Weekly.jsx`.
+
 ## Governance visuals
 Every Governance page opens on a visual. The three estate lists keep their table one click away (the choice is remembered per person).
 - **Data quality › Scorecard:** each rule's pass rate as a dot on a 95–100% scale (so small gaps show; the scale is labelled), coloured by status with its note (for example "38 past due"), then a card per database with its rules, worst first.

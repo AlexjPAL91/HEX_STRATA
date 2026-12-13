@@ -33,7 +33,7 @@ const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
   hasPassword: !!t.secret, interval: t.interval_sec, enabled: t.enabled, state: t.state, lastPoll: t.last_poll, lastOk: t.last_ok, lastError: t.last_error, took: t.took_ms,
-  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null, extra: t.options?.extra || {}, region: t.options?.region || null });
+  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null, extra: t.options?.extra || {}, region: t.options?.region || null, tier: t.options?.tier || null });
 
 /** Latest reading of each metric for some targets: { [targetId]: { metric: value } } */
 async function latest(ids) {
@@ -334,6 +334,9 @@ export default async function monitorRoutes(app) {
   await agentAdmin(app, { member, dba });
   await (await import('./wave4-routes.js')).default(app, { member, analyst, dba });
   await (await import('./maintenance.js')).default(app, { member, analyst, dba });
+  await (await import('./slo.js')).default(app, { member, analyst, dba });
+  await (await import('./notify.js')).default(app, { member, analyst, dba });
+  await (await import('./report.js')).default(app, { member, analyst, dba });
 
   // sample monitoring data: five pretend databases with a week of history, kept live by a simulator
   app.post('/api/monitor/sample', { preHandler: dba }, async (req, reply) => {

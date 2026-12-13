@@ -10,6 +10,7 @@ import { HexGrid, FleetHeatmap } from './Fleet.jsx';
 import { LogsTab } from './Agents.jsx';
 import { RunbookPanel, FixButton } from './Automate.jsx';
 import { MaintenanceBanner } from './Maintenance.jsx';
+import { SloStrip } from './Slo.jsx';
 import { askDex, DexText } from '../../dex.jsx';
 
 export const STATUS = { ok: ['good', 'Up'], warning: ['warn', 'Alert open'], critical: ['bad', 'Critical alert'], down: ['bad', 'Down'], paused: ['neutral', 'Paused'], unknown: ['neutral', 'Waiting for first check'] };
@@ -199,6 +200,7 @@ export function MonitorDatabase() {
         {live.length > 0 && <span style={{ marginLeft: 'auto' }}>{live.slice(0, 3).map((i) => <Link key={i.id} to={`/hex/incidents/${i.id}`} className={`pill ${SEV[i.severity][0]}`} style={{ marginLeft: 6 }}>{i.title.replace(` on ${T.name}`, '')}</Link>)}</span>}
       </div>
       <MaintenanceBanner targetId={T.id} />
+      <SloStrip targetId={T.id} />
       {msg && <Notice kind={msg[0]}>{msg[1]}</Notice>}
       <Tabs label="Sections" value={tab} onChange={setTab} items={tabs} />
       {tab === 'overview' && <Overview d={d} meta={meta} />}
@@ -572,6 +574,10 @@ function IncidentDetail({ id }) {
   const meta = useMeta();
   const [r, reload, err] = useLoad(() => api.get(`/api/monitor/incidents/${id}`), [id]);
   const [note, setNote] = useState(''), [msg, setMsg] = useState(null);
+  // from the buttons in Teams, Slack and email: ?ack=1 offers to acknowledge (a click, never by just opening a link), ?dex=1 asks Dex
+  const q0 = new URLSearchParams(window.location.search);
+  const [fromAlert, setFromAlert] = useState(q0.get('ack') === '1');
+  useEffect(() => { if (q0.get('dex') === '1' && r) askDex(`Explain incident ${r.incident.id} (${r.incident.title}) and what to do first`); }, [!!r]); // eslint-disable-line react-hooks/exhaustive-deps
   useEvery(30, reload);
   if (err) return ERR(err);
   if (!r || !meta) return <Loading />;
@@ -580,6 +586,9 @@ function IncidentDetail({ id }) {
   const unit = meta.metrics[i.metric]?.unit;
   return (
     <>
+      {fromAlert && canAct && i.status === 'open' && <div className="mt-banner on"><Icon name="bell" size={16} /><span>You came from an alert. Acknowledge it so others know you have it?</span>
+        <button className="btn primary small" onClick={() => { setFromAlert(false); act('ack', { note: 'Acknowledged from an alert message' }); }}>Acknowledge</button><button className="btn small" onClick={() => setFromAlert(false)}>Not now</button></div>}
+      {fromAlert && i.status !== 'open' && <Notice>{i.status === 'resolved' ? 'This incident is already resolved.' : `${i.ack?.by || 'Someone'} already acknowledged it.`}</Notice>}
       <Hero eyebrow={`Hex · Incident ${i.id}`} title={[i.title, '']} sub={i.rule?.note || ''}>
         <Link className="btn" to={`/hex/monDb/${i.target.id}`}><Icon name="pulse" size={16} />{i.target.name}</Link>
         <button className="btn" onClick={() => askDex(`What's wrong on ${i.target.name}?`)}><Icon name="spark" size={16} />Ask Dex</button>

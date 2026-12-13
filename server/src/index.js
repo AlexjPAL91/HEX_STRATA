@@ -31,6 +31,7 @@ if (config.schedulerEnabled) {
   await registerJob('Hourly roll-ups', 'Keeps each metric’s hourly average, low and high for long-range charts', 'Hourly', 3600);
   await registerJob('Plan watch', 'Re-plans the busiest queries on each database and notes plans that changed', 'Hourly', 3600);
   await registerJob('Dex daily digests', 'Sends each person who asked for one their morning digest', 'Hourly', 3600);
+  await registerJob('Weekly report', 'Saves last week’s report on Monday morning and sends it to everyone who asked', 'Hourly, sends Mondays after 7 AM', 3600);
   await registerJob('Dex incident write-ups', 'Drafts a write-up for each problem that has just been resolved', 'Hourly', 3600);
   let lastDay = null;
   const daily = async () => {
@@ -49,6 +50,7 @@ if (config.schedulerEnabled) {
     await runJob('Plan watch', async () => `${await watchPlans((m) => app.log.warn(m))} plans changed`);
     await runJob('Dex daily digests', async () => `${await digestsDue(app)} digests sent`);
     await runJob('Dex incident write-ups', async () => `${await writeupsDue()} write-ups drafted`);
+    await runJob('Weekly report', async () => { const n = await (await import('./monitor/report.js')).weeklyDue(); return n ? `Sent to ${n} people` : 'Nothing due'; });
   };
   const beat = async () => {
     await runJob('Report scheduler', async () => { const r = await tick(app.log); return Array.isArray(r) ? r.length : r; });

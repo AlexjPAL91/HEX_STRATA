@@ -67,6 +67,8 @@ export const METRICS = {
   failed_queries: { name: 'Failed queries', unit: 'n', group: 'Queries', about: 'Snowflake: queries that failed since the last history read.' },
   credits_per_hour: { name: 'Credits per hour', unit: 'n', group: 'Throughput', about: 'Snowflake: credits used by every warehouse in the last full hour.' },
   backup_full_age_sec: { name: 'Since last full backup', unit: 's', group: 'Backups and replication', about: 'SQL Server (msdb) and Oracle (RMAN): time since the last good full or incremental backup.' },
+  slo_burn_1h: { name: 'SLO burn rate, last hour', unit: 'n', group: 'SLOs', about: 'How fast the error budget went in the last hour, as a multiple of the pace that uses it up exactly over the SLO window. Above 14.4, an hour costs 2% of the month’s budget.' },
+  slo_burn_6h: { name: 'SLO burn rate, last 6 hours', unit: 'n', group: 'SLOs', about: 'The same over six hours. Above 6, the six hours cost 5% of the month’s budget.' },
   backup_log_age_sec: { name: 'Since last log backup', unit: 's', group: 'Backups and replication', about: 'SQL Server log backups, or Oracle archived-log backups.' },
 };
 
@@ -133,6 +135,9 @@ export async function poll(id) {
 /** Save one poll's results (from Hex itself or, later, from an agent) and evaluate the rules. */
 export async function record(t, at, took, res, error, opts = {}) {
   const metrics = error ? { up: 0 } : { ...res.metrics, response_ms: res.responseMs ?? Math.max(0, took - (res.sampleMs || 0)) };
+  // count the check toward the SLO; the burn rates go on the charts and to the burn-rate alert rules
+  const burn = await (await import('./slo.js')).countCheck(t, at, metrics, error).catch((e) => { console.error('slo', e.message); return {}; });
+  for (const [k, v] of Object.entries(burn)) if (v !== null && v !== undefined) metrics[k] = v;
   // the settings and roles as they were, to spot what this check changed (drift and security)
   const before = !error && (res.snapshots?.settings || res.snapshots?.roles)
     ? Object.fromEntries((await many("SELECT kind, data FROM mon_snapshots WHERE target_id = $1 AND kind IN ('settings', 'roles')", [t.id])).map((r) => [r.kind, r.data])) : {};
@@ -226,7 +231,7 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
               `During planned maintenance “${md.w.title}”. ${{ notify: 'Sent as usual', owner: 'Sent to the window’s owner and approver only', expected: 'Shown as expected; no one was notified' }[md.action]} (${md.rule}). If it’s still open ${md.w.grace_min} minutes after the window ends, Hex sends it as usual.`]);
           }
           if (!opts.quiet && (!md || md.action === 'notify')) await announce('opened', inc, t, r).catch(() => {});
-          else if (!opts.quiet && md.action === 'owner') await maintNotify(md.w, `${inc.severity === 'critical' ? 'Critical' : 'Warning'} during maintenance: ${inc.title}`, r.note || '', `/hex/incidents/${inc.id}`).catch(() => {});
+          else if (!opts.quiet && md.action === 'owner') await maintNotify(md.w, `${inc.severity === 'critical' ? 'Critical' : 'Warning'} during maintenance: ${inc.title}`, r.note || '', `/hex/incidents/${inc.id}`, inc.severity).catch(() => {});
         }
       }
     } else {

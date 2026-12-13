@@ -37,6 +37,13 @@ export async function recipients(t, severity, metric = '') {
 export async function notifyRouted(t, severity, metric, title, body, link) {
   const { users } = await recipients(t, severity, metric);
   for (const id of users) await q("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, 'Hex', 'alert', $2, $3, $4)", [id, String(title).slice(0, 200), String(body || '').slice(0, 300), link]);
+  // and the same people's email, text and call choices, plus the shared destinations
+  if (t.mode !== 'sample') {
+    const { deliverPersonal, deliverShared } = await import('./notify.js');
+    const a = { event: metric === 'security' ? 'security' : 'opened', severity, title, body, metric, target: { id: t.id, name: t.name }, link, at: new Date() };
+    await deliverPersonal(users, a).catch(() => {});
+    await deliverShared(a, t).catch(() => {});
+  }
   return users.length;
 }
 

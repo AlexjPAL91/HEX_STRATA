@@ -10,7 +10,7 @@ import { REGIONS, recommendFreezes, holidaysBetween, zoned, partsIn } from './ho
 /* ---------- the alert workflow ---------- */
 // what part of the database an alert is about
 export const AREAS = {
-  availability: { name: 'Availability', metrics: ['up', 'response_ms', 'connections_pct', 'warehouses_running'] },
+  availability: { name: 'Availability', metrics: ['up', 'response_ms', 'connections_pct', 'warehouses_running', 'slo_burn_1h', 'slo_burn_6h'] },
   storage: { name: 'Storage', metrics: ['host_disk_pct', 'db_size_bytes', 'log_used_pct', 'tablespace_used_pct', 'cache_used_pct', 'xid_age_pct', 'temp_bytes_per_sec'] },
   backups: { name: 'Backups', metrics: ['archive_age_sec', 'archive_failures', 'backup_full_age_sec', 'backup_log_age_sec'] },
   replication: { name: 'Replication', metrics: ['replication_lag_sec', 'replicas'] },
@@ -136,9 +136,13 @@ export async function logDecision(d, t, severity, metric, title, incidentId = nu
     [d.w.id, d.run.start, at, t.id, metric, severity, d.area, d.action, d.rule, String(title).slice(0, 300), incidentId]);
 }
 /** The owner and approver of a window, for alerts the workflow sends to them only. */
-export async function notifyWindowPeople(w, title, body, link) {
+export async function notifyWindowPeople(w, title, body, link, severity = 'critical') {
   const ids = [...new Set([w.owner_id, w.decided_by].filter(Boolean))];
   for (const id of ids) await q("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, 'Hex', 'alert', $2, $3, $4)", [id, String(title).slice(0, 200), String(body).slice(0, 300), link]);
+  // their email, text and call choices too; shared channels stay quiet for this
+  const { deliverPersonal } = await import('./notify.js');
+  const inc = /\/hex\/incidents\/(\d+)/.exec(link || '');
+  await deliverPersonal(ids, { event: 'opened', severity, title, body, link, incidentId: inc ? Number(inc[1]) : null, at: new Date() }).catch(() => {});
   return ids.length;
 }
 

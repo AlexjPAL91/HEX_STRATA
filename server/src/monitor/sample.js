@@ -352,6 +352,8 @@ export async function loadSamples(log = () => {}) {
     await (await import('./sample-wave4.js')).loadWave4(targets, now, made, log);
     log('sample maintenance');
     await (await import('./sample-maint.js')).loadMaintenance(targets, now);
+    log('sample SLO history');
+    await (await import('./sample-slo.js')).loadSlo(targets, now);
     await setState({ state: 'ready', at: new Date(), made });
     return { loaded: targets.length };
   } catch (e) {

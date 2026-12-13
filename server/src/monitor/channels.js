@@ -18,7 +18,9 @@ const inApp = {
   },
 };
 
-export const CHANNELS = [inApp];
+// the bell, then email, text, call, Teams, Slack, webhooks and PagerDuty (notify.js)
+import { outbound } from './notify.js';
+export const CHANNELS = [inApp, outbound];
 
 export async function announce(event, inc, t, rule) {
   for (const ch of CHANNELS) await ch.send(event, inc, t, rule);

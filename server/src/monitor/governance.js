@@ -41,7 +41,7 @@ async function signal(t, at, kind, severity, title, detail = '', data = {}, opts
   if (!opts.quiet && SEV_RANK[severity] >= 1 && (!md || md.action === 'notify')) {
     const { notifyRouted } = await import('./automate.js');
     await notifyRouted(t, severity, 'security', `Security: ${title}`, detail, `/hex/security?id=${r.id}`).catch(() => {});
-  } else if (!opts.quiet && SEV_RANK[severity] >= 1 && md.action === 'owner') await notifyWindowPeople(md.w, `Security during maintenance: ${title}`, detail, `/hex/security?id=${r.id}`).catch(() => {});
+  } else if (!opts.quiet && SEV_RANK[severity] >= 1 && md.action === 'owner') await notifyWindowPeople(md.w, `Security during maintenance: ${title}`, detail, `/hex/security?id=${r.id}`, severity).catch(() => {});
   return r.id;
 }
 
