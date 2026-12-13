@@ -222,7 +222,7 @@ export const TOOLS = [
   },
   {
     name: 'config_drift',
-    description: 'Config drift: settings that differ between databases of the same role (primaries, replicas), with each database’s value.',
+    description: 'Config drift: settings that differ between databases of the same engine and role (primaries, replicas), with each database’s value.',
     input_schema: { type: 'object', properties: {} },
     async run(get) {
       const r = await get('/api/monitor/drift');
@@ -231,10 +231,10 @@ export const TOOLS = [
       const odd = D.settings.filter((x) => x.odd.length);
       const data = odd.map((x) => ({ setting: x.name, values: Object.fromEntries(Object.entries(x.values).map(([id, v]) => [names[id], v])), oddOnesOut: x.odd.map((id) => names[id]) }));
       if (!D.databases.length) return { data, text: 'Hex hasn’t read any database’s settings yet (it reads them every 10 minutes).' };
-      const lines = [odd.length ? `**${plural(odd.length, 'setting differs', 'settings differ')}** between databases of the same role:` : `All ${D.databases.length} databases agree on the ${D.settings.length} settings Hex compares.`];
-      const roleOf = Object.fromEntries(D.databases.map((d) => [d.id, d.role]));
+      const lines = [odd.length ? `**${plural(odd.length, 'setting differs', 'settings differ')}** between databases of the same engine and role:` : `All ${D.databases.length} databases agree on the ${D.settings.length} settings Hex compares.`];
+      const roleOf = Object.fromEntries(D.databases.map((d) => [d.id, d.role])), groupOf = Object.fromEntries(D.databases.map((d) => [d.id, d.group || d.role]));
       for (const x of odd.slice(0, 6)) {
-        const usual = x.usual?.[roleOf[x.odd[0]]];
+        const usual = x.usual?.[groupOf[x.odd[0]]];
         lines.push(`- **${x.name}**: ${x.odd.map((id) => `${names[id]} has ${x.values[id]}`).join(', ')}${usual !== undefined ? `; most ${roleOf[x.odd[0]] === 'replica' ? 'replicas' : 'primaries'} have ${usual}` : '; no two agree'}`);
       }
       return { data, text: lines.join('\n'), links: [{ label: 'Config drift', to: '/hex/drift' }] };

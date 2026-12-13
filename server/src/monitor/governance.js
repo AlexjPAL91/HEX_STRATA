@@ -10,16 +10,24 @@ const SEV_RANK = { info: 0, warning: 1, critical: 2 };
 const ROLE_FLAGS = [['super', 'superuser'], ['createrole', 'can create roles'], ['createdb', 'can create databases'], ['replication', 'replication'], ['bypassrls', 'bypasses row security'], ['login', 'can sign in']];
 
 /** Posture: the checks every database should pass, from its settings. */
-export function postureOf(settings = {}, roles = []) {
-  const s = settings;
+// how to fix the shared checks on each engine (PostgreSQL's are written inline below)
+const FIX = {
+  mysql: { ssl: 'Set ssl_cert and ssl_key in my.cnf and restart (MySQL 8 makes its own certificate); then REQUIRE SSL for accounts', supers: 'REVOKE ALL PRIVILEGES or SUPER from accounts that don’t need them, and DROP USER unused root@host accounts' },
+  sqlserver: { ssl: 'Turn on Force Encryption with a certificate in SQL Server Configuration Manager, then restart', supers: 'ALTER SERVER ROLE sysadmin DROP MEMBER … for logins that don’t need it' },
+  oracle: { ssl: 'Configure TCPS in listener.ora and sqlnet.ora with a wallet', supers: 'REVOKE DBA FROM … for users that don’t need it' },
+  mongodb: { ssl: 'Set net.tls.mode: requireTLS in mongod.conf with a certificate', supers: 'Revoke root and userAdminAnyDatabase from users that don’t need them' },
+  snowflake: { supers: 'REVOKE ROLE ACCOUNTADMIN FROM USER … for users that don’t need it' },
+};
+export function postureOf(settings = {}, roles = [], engine = 'postgres') {
+  const s = settings, F = FIX[engine] || {};
   const supers = roles.filter((r) => r.super && r.login);
   const ms = (v) => { const m = String(v ?? '').match(/^(-?\d+)\s*(ms|s|min|h)?$/); return m ? Number(m[1]) * ({ ms: 1, s: 1000, min: 60000, h: 3600000 }[m[2] || 'ms']) : null; };
   return [
-    { id: 'ssl', name: 'Encrypted connections (TLS) available', ok: s.ssl === undefined ? null : s.ssl === 'on', severity: 'warning', fix: "ALTER SYSTEM SET ssl = on (and install a certificate)" },
+    { id: 'ssl', name: 'Encrypted connections (TLS) available', ok: s.ssl === undefined ? null : s.ssl === 'on', severity: 'warning', fix: F.ssl || "ALTER SYSTEM SET ssl = on (and install a certificate)" },
     { id: 'scram', name: 'Passwords stored with SCRAM, not MD5', ok: s.password_encryption === undefined ? null : s.password_encryption === 'scram-sha-256', severity: 'warning', fix: "ALTER SYSTEM SET password_encryption = 'scram-sha-256', then reset passwords" },
     { id: 'log_connections', name: 'Sign-ins are logged', ok: s.log_connections === undefined ? null : s.log_connections === 'on', severity: 'info', fix: 'ALTER SYSTEM SET log_connections = on' },
     { id: 'idle_tx', name: 'Idle transactions time out', ok: s.idle_in_transaction_session_timeout === undefined ? null : (ms(s.idle_in_transaction_session_timeout) || 0) > 0, severity: 'info', fix: "ALTER SYSTEM SET idle_in_transaction_session_timeout = '10min'" },
-    { id: 'supers', name: 'Few superusers that can sign in', ok: roles.length ? supers.length <= 2 : null, severity: 'warning', detail: roles.length ? `${supers.length}: ${supers.map((r) => r.name).join(', ')}` : '', fix: 'ALTER ROLE … NOSUPERUSER for roles that don’t need it' },
+    { id: 'supers', name: 'Few superusers that can sign in', ok: roles.length ? supers.length <= 2 : null, severity: 'warning', detail: roles.length ? `${supers.length}: ${supers.map((r) => r.name).join(', ')}` : '', fix: F.supers || 'ALTER ROLE … NOSUPERUSER for roles that don’t need it' },
     { id: 'expiry', name: 'Sign-in roles have no password expiry overdue', ok: roles.length ? !roles.some((r) => r.login && r.valid_until && new Date(r.valid_until) < new Date()) : null, severity: 'info' },
   ];
 }
@@ -40,7 +48,7 @@ export async function afterRecord(t, at, res, before = {}, opts = {}) {
     const changed = Object.keys(S.settings).filter((k) => before.settings[k] !== undefined && before.settings[k] !== S.settings[k]);
     for (const k of changed.slice(0, 10))
       await q("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, $2, 'config', $3, $4, 'hex')", [t.id, at, `${k} ${before.settings[k]} → ${S.settings[k]}`, 'Hex noticed this setting change.']);
-    for (const p of postureOf(S.settings, S.roles || before.roles || [])) {
+    for (const p of postureOf(S.settings, S.roles || before.roles || [], t.engine)) {
       const was = postureOf(before.settings, before.roles || []).find((x) => x.id === p.id);
       if (p.ok === false && was?.ok === true && p.id !== 'supers') await signal(t, at, 'setting', p.severity, `${p.name}: no longer on ${t.name}`, p.fix || '', { check: p.id }, opts);
     }
@@ -105,15 +113,17 @@ export async function fromLogs(t, lines, opts = {}) {
 
 /** Config drift: every tracked setting across the databases, with the odd ones out marked. Peers are databases with the same role. */
 export async function drift(targetIds = null) {
-  const rows = await many(`SELECT t.id, t.name, s.data AS settings, s.at, (SELECT data->>'role' FROM mon_snapshots i WHERE i.target_id = t.id AND i.kind = 'info') AS role
-    FROM mon_targets t JOIN mon_snapshots s ON s.target_id = t.id AND s.kind = 'settings' WHERE ($1::int[] IS NULL OR t.id = ANY($1)) ORDER BY t.name`, [targetIds]);
+  // peers are databases of the same engine and role: a MySQL primary is never compared with a PostgreSQL one
+  const rows = (await many(`SELECT t.id, t.name, t.engine, s.data AS settings, s.at, (SELECT data->>'role' FROM mon_snapshots i WHERE i.target_id = t.id AND i.kind = 'info') AS role
+    FROM mon_targets t JOIN mon_snapshots s ON s.target_id = t.id AND s.kind = 'settings' WHERE ($1::int[] IS NULL OR t.id = ANY($1)) ORDER BY t.name`, [targetIds]))
+    .map((r) => ({ ...r, role: r.role || 'primary', group: `${r.engine}:${r.role || 'primary'}` }));
   // the settings that matter most come first
   const ORDER = ['autovacuum', 'ssl', 'password_encryption', 'work_mem', 'shared_buffers', 'max_connections', 'random_page_cost', 'statement_timeout', 'idle_in_transaction_session_timeout', 'log_min_duration_statement'];
   const rank = (n) => (ORDER.includes(n) ? ORDER.indexOf(n) : ORDER.length);
   const names = [...new Set(rows.flatMap((r) => Object.keys(r.settings)))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const out = [];
   for (const n of names) {
-    const vals = rows.map((r) => ({ id: r.id, value: r.settings[n] ?? null, role: r.role }));
+    const vals = rows.map((r) => ({ id: r.id, value: r.settings[n] ?? null, role: r.group }));
     const odd = new Set(), usual = {};
     for (const role of [...new Set(vals.map((v) => v.role))]) {
       const peers = vals.filter((v) => v.role === role && v.value !== null);
@@ -127,18 +137,18 @@ export async function drift(targetIds = null) {
         else for (const v of peers) odd.add(v.id); // no majority: they all differ
       }
     }
-    out.push({ name: n, values: Object.fromEntries(vals.map((v) => [v.id, v.value])), odd: [...odd], usual, same: new Set(vals.map((v) => v.value)).size === 1 });
+    out.push({ name: n, values: Object.fromEntries(vals.map((v) => [v.id, v.value])), odd: [...odd], usual, same: new Set(vals.filter((v) => v.value !== null).map((v) => v.value)).size === 1 });
   }
-  return { databases: rows.map((r) => ({ id: r.id, name: r.name, role: r.role || 'primary', at: r.at })), settings: out, differing: out.filter((x) => x.odd.length).length };
+  return { databases: rows.map((r) => ({ id: r.id, name: r.name, engine: r.engine, role: r.role, group: r.group, at: r.at })), settings: out, differing: out.filter((x) => x.odd.length).length };
 }
 
 /** Security: the signals, and each database's posture. */
 export async function securityView({ days = 30, targetId = null, kind = null } = {}) {
   const items = await many(`SELECT s.*, t.name AS target, u.name AS reviewer FROM mon_security s JOIN mon_targets t ON t.id = s.target_id LEFT JOIN users u ON u.id = s.reviewed_by
     WHERE s.at > now() - make_interval(days => $1) AND ($2::int IS NULL OR s.target_id = $2) AND ($3::text IS NULL OR s.kind = $3) ORDER BY s.at DESC LIMIT 500`, [days, targetId, kind]);
-  const snaps = await many(`SELECT t.id, t.name, (SELECT data FROM mon_snapshots x WHERE x.target_id = t.id AND x.kind = 'settings') AS settings,
+  const snaps = await many(`SELECT t.id, t.name, t.engine, (SELECT data FROM mon_snapshots x WHERE x.target_id = t.id AND x.kind = 'settings') AS settings,
     (SELECT data FROM mon_snapshots x WHERE x.target_id = t.id AND x.kind = 'roles') AS roles FROM mon_targets t ORDER BY t.name`);
-  const posture = snaps.filter((s) => s.settings || s.roles).map((s) => ({ id: s.id, name: s.name, checks: postureOf(s.settings || {}, s.roles || []),
+  const posture = snaps.filter((s) => s.settings || s.roles).map((s) => ({ id: s.id, name: s.name, checks: postureOf(s.settings || {}, s.roles || [], s.engine),
     superusers: (s.roles || []).filter((r) => r.super && r.login).map((r) => r.name), roles: (s.roles || []).length }));
   const daily = await many(`SELECT date_trunc('day', at) AS d, severity, count(*)::int AS n FROM mon_security WHERE at > now() - make_interval(days => $1) AND ($2::int IS NULL OR target_id = $2) GROUP BY 1, 2 ORDER BY 1`, [days, targetId]);
   return {

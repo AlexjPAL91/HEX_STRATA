@@ -232,6 +232,8 @@ export function extendStrata(m) {
     [m.landing]: { ...m.pages[m.landing], component: 'StrataBedrock' },
     // the estate's databases as a table, cards or a size map (the dataset stays, so each row still opens its record)
     ...(m.pages.dbEstate ? { dbEstate: { ...m.pages.dbEstate, component: 'StrataDatabases' } } : {}),
+    // governance pages open on a visual (scorecard, exposure board, timeline), with the table a click away
+    ...Object.fromEntries([['dbQuality', 'StrataQuality'], ['dbAccess', 'StrataAccess'], ['dbAudit', 'StrataActivity']].filter(([id]) => m.pages[id]).map(([id, c]) => [id, { ...m.pages[id], component: c }])),
     dbHealth: { title: ['How the database', 'is doing'], sub: 'Hex’s own database right now: size, connections, every table with its rows, growth and last write.', component: 'StrataHealth' },
     dbSchema: { title: ['How the tables', 'fit together'], sub: 'Every table in a database, grouped by the area or schema that owns it, with its keys and the tables it links to. Drag to move around; select a table for its columns and links.', component: 'StrataMap' },
     dbChecks: { title: ['Data', 'checks'], sub: 'Problems in the data itself: duplicate IDs, records outside their workflow, failed imports, unsent email and failed jobs.', component: 'StrataChecks' },
@@ -248,7 +250,7 @@ export function extendStrata(m) {
     dashboards: { title: ['Your', 'dashboards'], sub: 'Build boards from tiles: charts, numbers, the fleet, alerts and problems. Keep them to yourself or share them; open any in wall mode for a big screen.', component: 'MonitorDashboards' },
     tuning: { title: ['Find and', 'fix faster'], sub: 'For one database: indexes to add or drop, tables that need vacuum, queries whose plans changed, deadlocks, and what each query waits on.', component: 'MonitorTuning' },
     fixes: { title: ['Fixes with', 'approval'], sub: 'Changes asked for from incidents, runbooks and the tuning pages. A DBA other than the person who asked approves each one; then Hex or the database’s agent runs it.', component: 'MonitorFixes' },
-    drift: { title: ['Config', 'drift'], sub: 'Each database’s settings side by side. A setting that differs from most databases of the same role (primaries, replicas) is marked.', component: 'MonitorDrift' },
+    drift: { title: ['Config', 'drift'], sub: 'Each database’s settings side by side. A setting that differs from most databases of the same engine and role (PostgreSQL primaries, MySQL replicas…) is marked.', component: 'MonitorDrift' },
     security: { title: ['Security', 'signals'], sub: 'New superusers, privilege changes, bursts of failed sign-ins and first connections from new addresses, with each database’s security checks.', component: 'MonitorSecurity' },
     runbooks: { title: ['Runbooks', ''], sub: 'The steps for each kind of alert. They appear on matching incidents, where people tick them off; a step can offer a fix.', component: 'MonitorRunbooks' },
     routing: { title: ['Alert', 'routing'], sub: 'Who hears about which databases. Each database can have an owner group; routes send alerts to owners, to a group, or to the DBAs. Each person can still mute databases for themselves.', component: 'MonitorRouting' },

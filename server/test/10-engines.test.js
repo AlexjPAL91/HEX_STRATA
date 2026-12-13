@@ -12,6 +12,7 @@ import * as oracle from '../src/monitor/collectors/oracle.js';
 import * as mongodb from '../src/monitor/collectors/mongodb.js';
 import * as snowflake from '../src/monitor/collectors/snowflake.js';
 import { fixSql } from '../src/monitor/automate.js';
+import { postureOf } from '../src/monitor/governance.js';
 
 test('the agent’s copies of the collectors are Hex’s', () => {
   for (const f of ['common', 'sqlserver', 'oracle', 'mysql', 'mongodb', 'snowflake']) {
@@ -19,6 +20,14 @@ test('the agent’s copies of the collectors are Hex’s', () => {
     const s = fs.readFileSync(new URL(`../src/monitor/collectors/${f}.js`, import.meta.url), 'utf8');
     assert.equal(a, s, `copy server/src/monitor/collectors/${f}.js to agent/src/collectors/ after changing it`);
   }
+});
+
+test('security checks give each engine its own fix', () => {
+  const roles = ['a', 'b', 'c'].map((name) => ({ name, super: true, login: true }));
+  const pg = postureOf({ ssl: 'off' }, roles), my = postureOf({ ssl: 'off' }, roles, 'mysql'), ms = postureOf({}, roles, 'sqlserver');
+  assert.match(pg.find((c) => c.id === 'ssl').fix, /ALTER SYSTEM SET ssl/);
+  assert.match(my.find((c) => c.id === 'ssl').fix, /my\.cnf/); assert.doesNotMatch(my.find((c) => c.id === 'supers').fix, /NOSUPERUSER/);
+  assert.match(ms.find((c) => c.id === 'supers').fix, /sysadmin/);
 });
 
 /** An adapter that answers SQL by the first pattern that matches it; anything else returns no rows. */
@@ -195,6 +204,8 @@ test('MySQL (real MariaDB): Hex checks it, reads its queries, tables and indexes
   assert.ok(d.latest.queries_per_sec > 0, 'a rate after two checks'); assert.equal(d.latest.up, 1);
   const bk = (await priya.call('GET', `/api/monitor/targets/${t.id}/detail/backups`)).json.data;
   assert.equal(bk.engine, 'mysql'); assert.ok(bk.facts.some((f) => f.label === 'Binary log'));
+  const dr = (await priya.call('GET', '/api/monitor/drift')).json;
+  assert.equal(dr.databases.find((x) => x.id === t.id).group, 'mysql:primary', 'compared only with MySQL primaries');
   const qs = (await priya.call('GET', `/api/monitor/targets/${t.id}/detail/queries`)).json.data;
   assert.equal(qs.available, true);
   const vac = (await priya.call('GET', `/api/monitor/targets/${t.id}/tuning/vacuum`)).json;

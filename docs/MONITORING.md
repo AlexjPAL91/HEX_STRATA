@@ -75,6 +75,16 @@ Monitored databases linked to a row in **Databases** colour the estate map on Be
 - **Who sees them:** a dashboard is private to its owner or shared with everyone. Its owner, or a DBA for shared ones, changes it; anyone can make a copy.
 - **Wall mode:** full screen with large type and a clock. It refreshes every 30 seconds and rotates through the shared dashboards (30 seconds to 5 minutes each). Space pauses, the arrow keys step, and Esc leaves.
 
+## Governance visuals
+Every Governance page opens on a visual. The three estate lists keep their table one click away (the choice is remembered per person).
+- **Data quality › Scorecard:** each rule's pass rate as a dot on a 95–100% scale (so small gaps show; the scale is labelled), coloured by status with its note (for example "38 past due"), then a card per database with its rules, worst first.
+- **Access and masking › Exposure:** lanes from most exposed to most protected (Open, Flagged, Restricted, Masked), each item marked as sensitive data or an admin right, with who can see it and how long since its last review. **Review age:** a bar per item against the 90-day review cycle; overdue ones are red.
+- **Data activity › Timeline:** events by day, newest first, with an icon per kind. Exports and grants are flagged for a second look. Beside it, a database-by-kind matrix. Filter by kind.
+- **Config drift:** *Drift by database* (how many settings each differs on, and which) and a *Drift map* (every setting on every database as a square: amber differs, blank means the engine doesn't have it), above the side-by-side table.
+- **Security signals:** a ring per database showing the share of security checks that pass (red when a critical one fails) and a kind-by-database grid of signals, above the signal list. Fix advice for each check is in the database's own dialect (MySQL, SQL Server, Oracle, MongoDB, Snowflake or PostgreSQL).
+
+Code: `web/src/pages/strata/Governance.jsx` (the three lists; dates such as "Oct 1" or "Today 1:12 PM" are read relative to today) and `web/src/pages/hex/Govern.jsx`.
+
 ## Hourly roll-ups
 Every hour Hex keeps each metric's average, low and high (`mon_points_hourly`), for a year by default (`rollupDays`, an admin setting, 30 to 1,100 days). Charts for 30 days, 90 days and a year read the roll-ups, so the raw readings can still be cleared after 14 days.
 
@@ -87,7 +97,7 @@ Every 10 minutes the collector also reads:
 
 The agent reads the same.
 
-**Config drift** puts every database's settings side by side. A value that differs from most databases of the same role (primaries with primaries, replicas with replicas) is marked. When a setting changes between checks, Hex adds a *Config change* event to the charts.
+**Config drift** puts every database's settings side by side. A value that differs from most databases of the same engine and role (PostgreSQL primaries with PostgreSQL primaries, replicas with replicas) is marked; a dash means that engine has no such setting. When a setting changes between checks, Hex adds a *Config change* event to the charts.
 
 **Security signals:**
 - **Superusers:** a new superuser, or a role becoming one (critical).
