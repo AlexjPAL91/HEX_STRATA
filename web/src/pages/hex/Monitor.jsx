@@ -598,6 +598,7 @@ function IncidentDetail({ id }) {
       {msg && <Notice kind="error">{msg}</Notice>}
       <div className="hx-statusbar"><Pill m={SEV} k={i.severity} /><Pill m={IST} k={i.status} />
         <span className="muted">Opened {dateTime(i.openedAt)} · {i.status === 'resolved' ? `lasted ${dur(i.openedAt, i.resolved.at)}, ${i.resolved.auto ? 'cleared by itself' : `resolved by ${i.resolved.by}`}` : `going for ${dur(i.openedAt)}`}</span></div>
+      {i.held && <Notice>Held back from notifications: {i.held.reason}, and {i.target.name} depends on it.{i.held.by ? <> See <Link className="link" to={`/hex/incidents/${i.held.by}`}>incident {i.held.by}</Link>.</> : null} If it’s still open once that recovers, Hex sends it as usual.</Notice>}
       {i.problemId && <Notice>Part of <Link className="link" to={`/hex/problems/${i.problemId}`}>problem {i.problemId}</Link>, with the incidents that opened around it and their likely root cause.</Notice>}
       {i.evidence?.text && <section className={`hx-rootcard sev-${i.severity}`}><div className="hx-rootcard-k">WHAT HEX SAW WHEN IT OPENED</div><p>{i.evidence.text}</p>{i.evidence.query && <pre className="hx-code">{i.evidence.query}</pre>}</section>}
       {i.status !== 'resolved' && <RunbookPanel incident={i} canAct={canAct} />}
@@ -644,7 +645,7 @@ export function MonitorRules({ page }) {
         <div className="table-wrap"><table className="data"><thead><tr><th>Severity</th><th>Rule</th><th>When</th><th>Applies to</th><th>Now</th>{dba && <th />}</tr></thead>
           <tbody>{rules.map((r) => <tr key={r.id} style={{ opacity: r.enabled ? 1 : 0.55 }}>
             <td><Pill m={SEV} k={r.severity} /></td><td><strong>{r.name}</strong>{r.note && <div className="muted" style={{ fontSize: 12, maxWidth: 360 }}>{r.note}</div>}</td>
-            <td>{r.kind === 'baseline' ? <>{r.metricName} <strong>{r.op.startsWith('>') ? 'above' : 'below'} normal</strong> <span className="pill info" title="Compared with what Hex has learned is normal for each database at that hour of the week">learned</span>{r.op.startsWith('>') && r.threshold > 0 ? ` and over ${r.thresholdText}` : ''}</> : <>{r.metricName} {OPS[r.op]} <strong>{r.thresholdText}</strong></>}{r.forSec ? ` for ${fmtUnit('s', r.forSec)}` : ', straight away'}</td>
+            <td>{r.kind === 'logs' ? <>More than <strong>{r.thresholdText}</strong> log lines matching <code>{r.options?.q}</code> in {Math.round((r.options?.windowSec || 300) / 60)} min</> : r.kind === 'baseline' ? <>{r.metricName} <strong>{r.op.startsWith('>') ? 'above' : 'below'} normal</strong> <span className="pill info" title="Compared with what Hex has learned is normal for each database at that hour of the week">learned</span>{r.op.startsWith('>') && r.threshold > 0 ? ` and over ${r.thresholdText}` : ''}</> : <>{r.metricName} {OPS[r.op]} <strong>{r.thresholdText}</strong></>}{r.forSec ? ` for ${fmtUnit('s', r.forSec)}` : ', straight away'}</td>
             <td>{r.target || (r.engine ? `Every ${meta.engines.find((e) => e.id === r.engine)?.name} database` : 'Every database')}</td>
             <td>{!r.enabled ? <span className="pill neutral">Off</span> : r.live ? <Link to="/hex/incidents" className="pill bad">Firing on {r.live}</Link> : <span className="pill good">Quiet</span>}</td>
             {dba && <td style={{ whiteSpace: 'nowrap' }}><button className="btn small" onClick={() => setEdit(r)}>Change</button> <button className="btn small" onClick={() => save({ ...r, enabled: !r.enabled })}>{r.enabled ? 'Turn off' : 'Turn on'}</button> <button className="btn small danger" onClick={() => del(r)}>Remove</button></td>}</tr>)}</tbody></table></div>
@@ -658,14 +659,20 @@ function RuleForm({ r: start, meta, targets, onSave, onCancel }) {
   const set = (k) => (e) => setR({ ...r, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const m = meta.metrics[r.metric];
   const groups = [...new Set(Object.values(meta.metrics).map((x) => x.group))];
+  const [spaces] = useLoad(() => api.get('/api/spaces'), []);
+  const logs = r.kind === 'logs';
   return (
     <Card title={r.id ? `Change “${start.name}”` : 'New alert rule'}>
       <div className="hx-form">
         <Field label="Name"><input value={r.name} onChange={set('name')} placeholder="e.g. Connections nearly full" /></Field>
-        <Field label="Metric" hint={m?.about}><select value={r.metric} onChange={set('metric')}>{groups.map((g) => <optgroup key={g} label={g}>{Object.entries(meta.metrics).filter(([, x]) => x.group === g).map(([k, x]) => <option key={k} value={k}>{x.name}</option>)}</optgroup>)}</select></Field>
-        <Field label="Compare with" hint={r.kind === 'baseline' ? 'What Hex has learned is normal for each database at that hour of the week' : 'A number you choose'}>
-          <select value={r.kind || 'threshold'} onChange={set('kind')}><option value="threshold">A fixed value</option><option value="baseline">What’s normal (learned)</option></select></Field>
-        {r.kind === 'baseline' ? <>
+        {!logs && <Field label="Metric" hint={m?.about}><select value={r.metric} onChange={set('metric')}>{groups.map((g) => <optgroup key={g} label={g}>{Object.entries(meta.metrics).filter(([, x]) => x.group === g).map(([k, x]) => <option key={k} value={k}>{x.name}</option>)}</optgroup>)}</select></Field>}
+        <Field label="Compare with" hint={r.kind === 'baseline' ? 'What Hex has learned is normal for each database at that hour of the week' : logs ? 'How many log lines match a search, over a window' : 'A number you choose'}>
+          <select value={r.kind || 'threshold'} onChange={(e) => setR({ ...r, kind: e.target.value, ...(e.target.value === 'logs' ? { metric: 'log_matches', op: '>', options: { q: r.options?.q || '', windowSec: r.options?.windowSec || 300 } } : r.metric === 'log_matches' ? { metric: 'up' } : {}) })}><option value="threshold">A fixed value</option><option value="baseline">What’s normal (learned)</option><option value="logs">Matching log lines (a search)</option></select></Field>
+        {logs ? <>
+          <Field label="Search" hint={'Like the search box: words, "phrases", -word, level:ERROR, user:, app:'}><input value={r.options?.q || ''} onChange={(e) => setR({ ...r, options: { ...r.options, q: e.target.value } })} placeholder={'level:FATAL "authentication failed"'} /></Field>
+          <Field label="More than (lines)"><input type="number" min="0" value={r.threshold} onChange={set('threshold')} /></Field>
+          <Field label="Within (minutes)"><input type="number" min="1" max="1440" value={Math.round((r.options?.windowSec || 300) / 60)} onChange={(e) => setR({ ...r, options: { ...r.options, windowSec: Number(e.target.value) * 60 } })} /></Field>
+        </> : r.kind === 'baseline' ? <>
           <Field label="Alert when it’s unusually"><select value={r.op.startsWith('<') ? '<' : '>'} onChange={set('op')}><option value=">">high</option><option value="<">low</option></select></Field>
           <Field label="Sensitivity" hint="How far from normal, in standard deviations"><select value={r.sensitivity ?? 3} onChange={set('sensitivity')}><option value={2}>High: small changes</option><option value={3}>Normal</option><option value={4}>Low: only big changes</option></select></Field>
           <Field label="Ignore readings under" hint="So tiny values never alert"><input type="number" step="any" value={r.threshold} onChange={set('threshold')} /></Field>
@@ -679,9 +686,10 @@ function RuleForm({ r: start, meta, targets, onSave, onCancel }) {
           <option value="">Every monitored database</option>{meta.engines.filter((e) => e.ready).map((e) => <option key={e.id} value={'e:' + e.id}>Every {e.name} database</option>)}
           {targets.map((t) => <option key={t.id} value={t.id}>Only {t.name}</option>)}</select></Field>
         <Field label="Note for whoever picks it up"><input value={r.note} onChange={set('note')} placeholder="What it means and what to check first" /></Field>
+        <Field label="Team" hint="A team’s rules show in its space"><select value={r.teamId || ''} onChange={(e) => setR({ ...r, teamId: e.target.value || null })}><option value="">Everyone’s</option>{(spaces?.teams || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
       </div>
       <label className="hx-check"><input type="checkbox" checked={r.enabled} onChange={set('enabled')} /> On</label>
-      <div className="tabs"><button className="btn primary" disabled={!r.name.trim()} onClick={() => onSave({ ...r, threshold: Number(r.threshold), forSec: Number(r.forSec) || 0, sensitivity: Number(r.sensitivity ?? 3), kind: r.kind || 'threshold' })}>Save rule</button><button className="btn" onClick={onCancel}>Cancel</button></div>
+      <div className="tabs"><button className="btn primary" disabled={!r.name.trim()} onClick={() => onSave({ ...r, threshold: Number(r.threshold), forSec: Number(r.forSec) || 0, sensitivity: Number(r.sensitivity ?? 3), kind: r.kind || 'threshold', options: r.options || {} })}>Save rule</button><button className="btn" onClick={onCancel}>Cancel</button></div>
     </Card>
   );
 }

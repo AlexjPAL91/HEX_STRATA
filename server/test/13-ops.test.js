@@ -212,6 +212,10 @@ test('synthetic checks from an agent’s site, and discovery scans it runs insid
   const t = (await morgan.call('POST', '/api/monitor/targets', { name: 'agent-db', engine: 'postgres', mode: 'agent', agentId: a.agent.id, interval: 60 })).json;
   const c = (await morgan.call('POST', '/api/synthetics', { name: 'From site B', targetId: t.id, sql: 'SELECT 1', everySec: 60, sites: [`agent:${a.agent.id}`] })).json;
   const call = (p, body) => app.inject({ method: 'POST', url: p, payload: body, headers: { authorization: `Bearer ${a.token}` } });
+  // a database it only runs checks against is listed as such, not claimed and not reported as unknown
+  const hello = (await call('/api/agent/hello', { version: '1.1.0', databases: [{ target: 'agent-db', engine: 'postgres' }, { target: 'syn-db', engine: 'postgres', synthetic: true }, { target: 'nope', engine: 'postgres', synthetic: true }] })).json();
+  assert.deepEqual(hello.targets.map((x) => x.name), ['agent-db']); assert.deepEqual(hello.unknown, ['nope']);
+  assert.equal((await db.one("SELECT agent_id FROM mon_targets WHERE name = 'syn-db'")).agent_id, null);
   const got = (await call('/api/agent/synthetics', {})).json();
   assert.equal(got.checks.length, 1); assert.equal(got.checks[0].target, 'agent-db');
   assert.equal((await call(`/api/agent/synthetics/${c.id}`, { ok: false, error: 'timeout' })).statusCode, 200);

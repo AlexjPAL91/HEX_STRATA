@@ -84,8 +84,10 @@ export async function complianceReport({ framework, from, to, targetIds }) {
   for (const [db, n] of Object.entries(perDb)) if (n > 2) findings.push({ severity: 'medium', text: `${db} has ${n} superuser accounts that can sign in.` });
   const failed = sec.filter((s) => s.kind === 'failed_logins');
   if (framework === 'PCI' && failed.length) findings.push({ severity: 'medium', text: `${failed.length} bursts of failed sign-ins (requirement 8: check for guessing).` });
-  const unexplained = schema.length && !events.some((e) => e.kind === 'deploy') ? schema.length : 0;
-  if (unexplained) findings.push({ severity: 'medium', text: `${unexplained} structure ${unexplained === 1 ? 'change' : 'changes'} with no release recorded in the period: check each had an approved change request.` });
+  // a structure change with no release recorded on that database in the day before it
+  const releases = await many("SELECT target_id, at FROM mon_events WHERE target_id = ANY($1) AND kind = 'deploy' AND at >= $2::date - 1 AND at < $3", [ids, from, end]);
+  const unexplained = schema.filter((c) => !releases.some((e) => e.target_id === c.target_id && new Date(e.at) <= new Date(c.at) && new Date(c.at) - new Date(e.at) < 86400e3));
+  if (unexplained.length) findings.push({ severity: 'medium', text: `${unexplained.length} structure ${unexplained.length === 1 ? 'change' : 'changes'} with no release recorded the day before (${[...new Set(unexplained.map((c) => `${names[c.target_id]}: ${c.object}`))].slice(0, 3).join('; ')}): check each had an approved change request.` });
   return {
     framework, frameworkName: FRAMEWORKS[framework]?.name || framework, about: FRAMEWORKS[framework]?.about || '', from, to, generatedAt: new Date(),
     databases: ts.map((t) => ({ id: t.id, name: t.name, engine: t.engine, tags: t.tags })),
@@ -253,7 +255,8 @@ export default async function governRoutes(app, { member, analyst, dba }) {
       FROM mon_targets t ORDER BY t.name`)).filter((t) => inScope(scope, t.id));
     const recent = await many(`SELECT c.target_id, t.name AS db, c.at, c.kind, c.object, c.detail FROM mon_schema_changes c JOIN mon_targets t ON t.id = c.target_id
       WHERE c.at > now() - interval '30 days' ORDER BY c.at DESC LIMIT 400`);
-    const daily = await many(`SELECT date_trunc('day', at) AS d, count(*)::int AS n FROM mon_schema_changes WHERE at > now() - interval '90 days' AND ($1::int[] IS NULL OR target_id = ANY($1)) GROUP BY 1 ORDER BY 1`, [scope]);
+    const daily = await many(`SELECT g.d, coalesce(c.n, 0)::int AS n FROM generate_series(date_trunc('day', now() - interval '89 days'), date_trunc('day', now()), interval '1 day') AS g(d)
+      LEFT JOIN (SELECT date_trunc('day', at) AS d, count(*) AS n FROM mon_schema_changes WHERE at > now() - interval '90 days' AND ($1::int[] IS NULL OR target_id = ANY($1)) GROUP BY 1) c ON c.d = g.d ORDER BY 1`, [scope]);
     return { databases: rows.map((r) => ({ id: r.id, name: r.name, engine: r.engine, snapshotAt: r.at, changes30: r.changes30, lastChange: r.last_change })),
       recent: recent.filter((r) => inScope(scope, r.target_id)).map((r) => ({ targetId: r.target_id, db: r.db, at: r.at, kind: r.kind, object: r.object, detail: r.detail })), daily };
   });

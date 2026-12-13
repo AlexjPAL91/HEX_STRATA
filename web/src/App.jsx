@@ -11,6 +11,7 @@ import { Login, SetPassword } from './pages/Auth.jsx';
 import { LookProvider, useLook, withDefaults, applyTheme, BrandMark } from './look.js';
 import { workspacesFor, workspaceOf, AlertsProvider, WorkspaceTabs } from './workspaces.jsx';
 import { DexButton } from './dex.jsx';
+import { SpaceChip } from './pages/hex/Share.jsx';
 
 export const Session = createContext(null);
 export const useSession = () => useContext(Session);
@@ -87,6 +88,7 @@ function TopNav({ list, ws }) {
         <form className="hdr-search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/hex/db?q=${encodeURIComponent(q.trim())}`); }}>
           <Icon name="search" size={16} /><input aria-label="Find a database" placeholder="Find a database…" value={q} onChange={(e) => setQ(e.target.value)} />
         </form>
+        {me.areas.some((a) => a.id === 'hex') && <SpaceChip />}
         <NotifBell unread={me.unread} />
         <div className="hdr-me">
           <button type="button" className="avatar" aria-haspopup="true" aria-expanded={menu} aria-label={`${me.user.name}: your menu`} onClick={() => setMenu(!menu)}>{initials}</button>

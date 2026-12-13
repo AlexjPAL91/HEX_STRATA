@@ -14,6 +14,9 @@ import { MonitorMaintenance } from './hex/Maintenance.jsx';
 import { MonitorSlo } from './hex/Slo.jsx';
 import { MonitorChannels } from './hex/Channels.jsx';
 import { MonitorWeekly } from './hex/Weekly.jsx';
+import { MonitorSearch } from './hex/Search.jsx';
+import { MonitorServices, MonitorStatus, MonitorJobs, MonitorSynthetics, MonitorVersions, MonitorDependencies, MonitorDiscovery } from './hex/Estate.jsx';
+import { MonitorSchema, MonitorCompliance, MonitorCosts, MonitorSpaces } from './hex/Share.jsx';
 import { StrataQuality, StrataAccess, StrataActivity } from './strata/Governance.jsx';
 import { StrataBedrock } from './strata/Bedrock.jsx';
 import { StrataLook } from './strata/Look.jsx';
@@ -28,4 +31,4 @@ import { MonitorFixes, MonitorRunbooks, MonitorRouting, MonitorChatApps } from '
 import { ConfigAlerts, ConfigDigest, ConfigDexChat } from './hex/Configure.jsx';
 
 // Page components named in module manifests ("component": "StrataMap")
-export const PAGES = { Notifications, Microsoft, Preferences, Control, Users, Groups, Activity, Modules, Provisioning, Reports, ReportBuilder, Scheduler, ReportRuns, Import, ImportFormats, ModuleHome, Automations, Workflows, Forms, StrataMap, StrataBedrock, StrataDatabases, MonitorMaintenance, MonitorSlo, MonitorChannels, MonitorWeekly, StrataQuality, StrataAccess, StrataActivity, StrataHealth, StrataChecks, StrataJobs, StrataLook, MonitorHome, MonitorDatabase, MonitorIncidents, MonitorRules, MonitorTargets, MonitorProblems, MonitorTopology, MonitorAgents, MonitorDashboards, MonitorTuning, MonitorDrift, MonitorSecurity, MonitorFixes, MonitorRunbooks, MonitorRouting, MonitorChatApps, ConfigAlerts, ConfigDigest, ConfigDexChat };
+export const PAGES = { Notifications, Microsoft, Preferences, Control, Users, Groups, Activity, Modules, Provisioning, Reports, ReportBuilder, Scheduler, ReportRuns, Import, ImportFormats, ModuleHome, Automations, Workflows, Forms, StrataMap, StrataBedrock, StrataDatabases, MonitorMaintenance, MonitorSlo, MonitorChannels, MonitorWeekly, MonitorSearch, MonitorServices, MonitorStatus, MonitorJobs, MonitorSynthetics, MonitorVersions, MonitorDependencies, MonitorDiscovery, MonitorSchema, MonitorCompliance, MonitorCosts, MonitorSpaces, StrataQuality, StrataAccess, StrataActivity, StrataHealth, StrataChecks, StrataJobs, StrataLook, MonitorHome, MonitorDatabase, MonitorIncidents, MonitorRules, MonitorTargets, MonitorProblems, MonitorTopology, MonitorAgents, MonitorDashboards, MonitorTuning, MonitorDrift, MonitorSecurity, MonitorFixes, MonitorRunbooks, MonitorRouting, MonitorChatApps, ConfigAlerts, ConfigDigest, ConfigDexChat };

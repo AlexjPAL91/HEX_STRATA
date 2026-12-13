@@ -186,7 +186,7 @@ export function PlanTree({ plan }) {
 }
 
 /* ---------- Event markers: deploys, config changes, maintenance, restarts and notes on the time axis ---------- */
-export const EVENT_KINDS = { deploy: ['Deploy', 'var(--c1)'], config: ['Config change', 'var(--c7)'], maintenance: ['Maintenance', 'var(--ink3)'], restart: ['Restart', 'var(--c2)'], note: ['Note', 'var(--c3)'] };
+export const EVENT_KINDS = { deploy: ['Deploy', 'var(--c1)'], config: ['Config change', 'var(--c7)'], maintenance: ['Maintenance', 'var(--ink3)'], restart: ['Restart', 'var(--c2)'], note: ['Note', 'var(--c3)'], schema: ['Structure change', 'var(--c5)'] };
 function EventMarks({ events, x, t0, t1, top, bottom }) {
   if (!events?.length) return null;
   return <g className="hx-events">{events.filter((e) => { const t = new Date(e.at).getTime(); return t >= t0 && t <= t1; }).map((e) => {

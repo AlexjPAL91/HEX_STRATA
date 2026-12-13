@@ -25,6 +25,18 @@ services:
       # Build pipelines report releases to the maintenance calendar (POST /api/hooks/deploy)
       - key: DEPLOY_WEBHOOK_SECRET
         generateValue: true
+      # ETL tools report scheduled job runs (POST /api/hooks/job); falls back to DEPLOY_WEBHOOK_SECRET
+      - key: JOBS_WEBHOOK_SECRET
+        generateValue: true
+      # Optional: keep the archive tier in an S3-compatible bucket instead of compressed in the database
+      - key: HEX_ARCHIVE_S3_BUCKET
+        sync: false
+      - key: HEX_ARCHIVE_S3_ENDPOINT
+        sync: false
+      - key: HEX_ARCHIVE_S3_KEY
+        sync: false
+      - key: HEX_ARCHIVE_S3_SECRET
+        sync: false
       # Optional: text messages and calls for alerts (Twilio); can also be set in Hex
       - key: TWILIO_ACCOUNT_SID
         sync: false

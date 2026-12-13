@@ -257,6 +257,30 @@ The silver hexagon in the top bar opens **Dex**, Hex's assistant. Ask in plain w
 
 **Code:** `server/src/dex/` (`tools.js`, `brain.js`, `routes.js`), `web/src/dex.jsx`, migration `006_dex.sql`. The mark (`DexMark`) is redrawn from `docs/brand/dex-mark.png`.
 
+## Search and logs (Monitoring › Search and logs)
+- **One search box** over logs, events, incidents, query text (analysts and DBAs), security signals, structure changes and job runs, with counts per kind and a chart over time. The language: every word must appear; `"a phrase"`; `-word` leaves lines out; `db:name` (or the start of a name), `level:ERROR`, `user:`, `app:`, `kind:logs`. A level, user or app only applies to logs.
+- **Saved searches**: private or shared, each charted over the last week. A DBA can make one alert: it becomes a log-count rule ("more than N matching lines in M minutes") kept in step with the search.
+- **Log-count rules** can also be made under Alert rules (*Compare with: matching log lines*). A starter rule counts PostgreSQL's failed sign-ins (more than 50 in 5 minutes).
+- **New errors**: Hex reduces every log line to its kind of message (numbers, quoted values and ids replaced) and learns each database's usual ones over its first day. After that, an error, fatal or panic message never seen before raises *New error message* for an hour, unless someone marks it as known.
+- **Top talkers**: the busiest users, applications and client addresses, from log lines over a window and the sessions open now.
+- **Archive tier**: before the daily clean-up removes logs and readings past the retention period, Hex writes each whole day to storage as one gzip file of JSON lines, and removes nothing until its day is written. Storage is a folder (`HEX_ARCHIVE_DIR`), any S3-compatible bucket (`HEX_ARCHIVE_S3_*`), or compressed in Hex's own database where files don't last (Render). Archived logs are searched a month at a time; archived readings can be charted again (`/api/archive/series`). Kept seven years by default (Admin can change it).
+
+## Running the estate
+- **Auto-discovery** (Admin › Auto-discovery): a network scan tries the usual database ports on up to 4,096 addresses and asks whatever answers what it is (PostgreSQL's SSL request, MySQL's greeting, SQL Server's pre-login with its version, MongoDB's handshake; an open 1521 is "probably Oracle"). Nothing signs in. Hex runs a scan itself, or queues it for an agent inside the network. Cloud accounts read Azure subscriptions (Resource Graph: Azure SQL, managed instances, SQL on VMs, PostgreSQL and MySQL flexible servers, Cosmos DB) and AWS regions (RDS and Aurora). Their secrets are sealed like passwords. *Monitor it* adds a paused database with the address filled in; a DBA adds the read-only login.
+- **Dependency-aware alerts** (Estate › Dependencies): each database can depend on others (a replica on its primary). While one it depends on is down or has a critical incident, its new incidents open but are **held**: no one is notified, the incident says why and links the cause. If a held incident is still open once the cause recovers, Hex sends it as usual. Loops are refused.
+- **Synthetic checks** (Estate › Synthetic checks): one read-only statement (SELECT or WITH … SELECT; for MongoDB a ping, count or find) on a schedule, judged by rows, an expected value and a time limit, run with the monitoring login inside a read-only transaction where the engine has one. Hex runs it for databases it reaches; an agent runs it from its own site for databases in its config (`"syntheticOnly": true` for databases it doesn't otherwise check). Two failures in a row from any site raise *Synthetic check failing* (critical). On Snowflake, once an hour at most, so a warehouse isn't kept awake.
+- **Versions and support** (Estate › Versions and support): each database's version and build against the vendor's dates (SQL Server 2016 to 2025 and Azure SQL, PostgreSQL 13 to 18, Oracle 19c, 21c and 26ai, MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4, MongoDB 6.0 to 9.0, Snowflake), checked December 2026. A build older than the newest of the same version elsewhere in the estate is flagged. Admins can correct dates.
+- **Scheduled jobs** (Estate › Scheduled jobs): SQL Agent (msdb, with `db_datareader` in msdb), pg_cron and Oracle Scheduler, read each check after the last run Hex saw; ETL tools report runs to `POST /api/hooks/job` with `JOBS_WEBHOOK_SECRET`. *Scheduled job failing* (latest run failed, in the last week) and *Scheduled job running long* (over three times its usual time and at least 10 minutes over).
+- **Services and availability** (Estate › Services and availability): a service names its databases and whether it's down when any is down or only when all are. Availability comes from *Database is down* incidents; planned maintenance is left out and shown apart. Month by month, day by day, printable, against the strictest member's SLO tier.
+- **Status pages** (Monitoring › Status pages): per service, internal or public (`/status/<random address>`, no sign-in, not indexed). They show the service's name, state, 90 days of uptime, planned work and updates people write. Never database names, hosts or incident detail; publicly, "degraded" appears only when someone posts it.
+
+## Govern and share
+- **Schema history** (Governance › Schema history): every hour, tables, columns and indexes, read from the catalog with the monitoring login; each change (added, dropped, changed) is kept and marked on the charts.
+- **Compliance reports** (Governance › Compliance reports): SOX and PCI, for the databases tagged with them and a period. Privilege changes and who reviewed them, privileged accounts now, approved changes with who asked and who approved, structure changes, failed sign-in bursts. Findings: unreviewed privilege changes, changes approved by the person who asked, structure changes with no release the day before, too many superusers. CSV for each part (formula-safe for spreadsheets). A DBA signs off a review; the sign-off is kept.
+- **Cloud cost** (Governance › Cloud cost): Azure spend from Cost Management for databases discovery matched, Snowflake from its credits at the contract price, anything else entered by hand. Hints from 30 days of hourly readings: smaller (CPU peak under 20%), bigger (over 85%), storage far larger than used, Snowflake warehouses running with nothing queuing, replicas nobody reads.
+- **Mobile push** (Configure › Alerts and digest): Web Push (VAPID) to phones and browsers, critical by default. On iPhone, add Hex to the Home Screen first. Analysts and DBAs get an Acknowledge button: a signed token for that person and incident, good for 12 hours, sent by POST when the button is pressed (never by opening a link).
+- **Team spaces** (Admin › Team spaces): a team is a user group; its databases are the ones it owns. Anyone can switch to a team's space (the top bar shows it): overview, incidents, search and the other lists show only that team's databases, and its own rules and boards. An admin can **restrict** a team: its members (not admins) then only ever see its databases, rules and boards, and other databases' pages answer "not found".
+
 ## Who can do what
 | | Viewer | Analyst | DBA / admin |
 |---|---|---|---|
@@ -312,12 +336,16 @@ Each engine has its own starter alert rules (migration `008_engines.sql`), for e
 - Hex survives its own database dropping connections (a restart, a fail-over, or Neon scaling to zero).
 
 ## Notifications
-Today, opened critical and warning incidents, and cleared critical incidents, go to every active DBA and admin as Hex notifications (the bell). Email, Microsoft Teams and Slack will be added as channels in `server/src/monitor/channels.js`. Each channel has the same `send(event, incident, target, rule)` shape.
+Alerts go to the bell, to shared channels (Teams, Slack, PagerDuty, webhooks), to each person's email, text and call, and to their phones as push notifications. See *SLOs, notification channels and the weekly report* and *Mobile push* above.
 
 ## Code
 - `server/src/monitor/index.js`: engines, the metric catalog, `poll`, `record`, `evaluate` (rules → incidents), the scheduler `tick` and `cleanUp`.
 - `server/src/monitor/collectors/`: one collector per engine (`postgres.js`, `sqlserver.js`, `oracle.js`, `mysql.js`, `mongodb.js`, `snowflake.js`) and the shared helpers in `common.js`. Each has `connect`, `collect` and `setupSql`, and loads its driver on first use. The agent keeps identical copies in `agent/src/collectors/`; a test fails if they differ.
 - `server/src/monitor/routes.js`: `/api/monitor/*`.
+- `server/src/monitor/search.js`, `archive.js`, `ops-routes.js`: search and logs, the archive, and what runs after each check (log patterns, jobs, structure).
+- `server/src/monitor/estate.js`: discovery, dependencies, synthetic checks, versions, jobs, services and status pages. `cloud.js`: AWS Signature Version 4, Azure sign-in, Resource Graph, Cost Management, S3-compatible storage.
+- `server/src/monitor/govern.js`: schema history, compliance, cost, push. `spaces.js`: team spaces.
+- `server/src/monitor/collectors/extras.js` (jobs and structure), `discover.js` (network probes) and `synthetic.js` (running a check): shared with the agent.
 - `server/src/monitor/secrets.js`: password encryption.
 - `server/src/monitor/channels.js`: where incident news goes.
 - `server/src/monitor/insights.js` (baselines, evidence, problems and root cause) and `insights-routes.js` (load, queries and plans, problems, topology).

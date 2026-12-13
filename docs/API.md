@@ -162,3 +162,26 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 | POST | /api/chat/slack | Slack (signed) | The /dex slash command |
 | POST | /api/chat/teams | Teams (signed) | The Dex outgoing webhook |
 | POST | /api/agent/fixes, /api/agent/fixes/:id | agent token | Approved fixes for the agent's databases / the result |
+
+## Search and logs
+- `GET /api/search?q=&range=1h|6h|24h|7d|14d|30d&kind=` → `{ counts, total, histogram, items }` (viewers: no query text). `GET /api/search/archive?q=&from=&to=` (analysts, DBAs; a month at most).
+- `GET/POST /api/searches`, `PUT/DELETE /api/searches/:id` (its owner or a DBA), `PUT /api/searches/:id/alert` `{ on, threshold, windowSec, severity }` (DBAs).
+- `GET /api/logs/patterns?target=&days=`, `POST /api/logs/patterns/known` `{ targetId, fp, known }`, `GET /api/logs/talkers?target=&hours=` (analysts, DBAs).
+- `GET /api/archive`, `GET /api/archive/series?target=&metric=&from=&to=`, `PUT /api/archive/settings` and `POST /api/archive/day` (admins).
+- Alert rules take `kind: "logs"` with `metric: "log_matches"` and `options: { q, windowSec }`, and `teamId`.
+
+## Running the estate
+- `GET /api/discovery`; `POST /api/discovery/accounts` (Azure: tenant, subscription as `scope`, client id, secret; AWS: region as `tenant`, access key id, secret); `POST /api/discovery/scans` `{ name, cidrs, ports, agentId }`; `POST /api/discovery/scans/:id/run`; `POST /api/discovery/found/:id/monitor` `{ name, mode }`; `POST /api/discovery/found/:id/dismiss`. DBAs.
+- `PUT /api/monitor/targets/:id/depends` `{ dependsOn }`; `GET /api/monitor/dependencies`. Incidents carry `held: { by, reason }`.
+- `GET/POST /api/synthetics`, `PUT/DELETE /api/synthetics/:id`, `POST /api/synthetics/:id/run`.
+- `GET /api/versions`; `PUT /api/versions/lifecycle` (admins).
+- `GET /api/jobs?target=&days=`, `GET /api/jobs/:id`. `POST /api/hooks/job` (bearer `JOBS_WEBHOOK_SECRET`) `{ database, job, status: started|succeeded|failed|cancelled, startedAt, endedAt, message }`.
+- `GET/POST /api/services`, `PUT/DELETE /api/services/:id`, `GET /api/services/:id/availability?month=YYYY-MM`, `POST /api/services/:id/updates` (analysts, DBAs). `GET /api/status` (signed in). Public, no sign-in: `GET /status/:slug` (HTML) and `GET /api/public/status/:slug`.
+- Agents: `POST /api/agent/synthetics` (due checks) and `/api/agent/synthetics/:id` (a result); `POST /api/agent/discovery` (queued scans) and `/api/agent/discovery/:id` (what it found). In `hello`, a database can be `synthetic: true`.
+
+## Govern and share
+- `GET /api/schema`, `GET /api/schema/:id`.
+- `GET /api/compliance?framework=SOX|PCI&from=&to=&targets=`, `GET /api/compliance/csv?…&part=privileges|accounts|changes|schema` (analysts, DBAs); `POST /api/compliance/sign` (DBAs); `PUT /api/monitor/targets/:id/tags` `{ tags }`.
+- `GET /api/costs?month=`, `PUT /api/costs/:targetId` `{ month, amount, currency, detail }`, `POST /api/costs/sync` (Azure), `PUT /api/costs/settings` `{ creditPrice, currency }` (admins).
+- `GET /api/push/key`, `POST /api/push/subscribe`, `DELETE /api/push/devices/:id`, `PUT /api/push/settings` `{ min }`, `POST /api/push/test`. `POST /api/push/ack` `{ token }` (from the notification; no session).
+- `GET /api/spaces`, `PUT /api/me/space` `{ space }`, `PUT /api/spaces/:id` `{ restricted, colour, about }` (admins).

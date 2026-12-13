@@ -32,7 +32,7 @@ export const PROFILES = {
   'orders-replica': {
     limitGb: 800,
     host: { name: 'pg-orders-02', diskGb: 1000, memGb: 64, cpus: 16, os: 'Ubuntu 22.04 (x64)' },
-    role: 'replica', upstream: 'orders-prod', maxConn: 200, sizeGB: 640, growthGB: 1.8, tps: 140, read: 40, load: 0.9, resp: 7, cache: 98.8, event: 'lag', ip: '10.0.4.21',
+    role: 'replica', upstream: 'orders-prod', cpu: [3, 11], maxConn: 200, sizeGB: 640, growthGB: 1.8, tps: 140, read: 40, load: 0.9, resp: 7, cache: 98.8, event: 'lag', ip: '10.0.4.21',
     apps: [['reporting-etl', 8, 0.6], ['bi-dashboards', 14, 0.3]],
     queries: [Q('or-1', 'SELECT date_trunc($1, created_at), count(*), sum(total) FROM orders WHERE created_at > $2 GROUP BY 1', 'bi-dashboards', 60, 85, 30),
       Q('or-2', 'SELECT * FROM order_lines WHERE order_id = ANY($1)', 'reporting-etl', 400, 2.5, 40)],
@@ -71,7 +71,7 @@ export const PROFILES = {
   'gtp-replica': {
     engine: 'sqlserver', limitGb: 1024,
     host: { name: 'gtp-sql02', diskGb: 1024, otherGb: 40, memGb: 256, cpus: 24, os: 'Windows Server 2025 (x64)' },
-    role: 'replica', upstream: 'gtp-prod', maxConn: 200, sizeGB: 412, growthGB: 0.44, tps: 40, read: 60, load: 0.4, resp: 5, cache: 99.4, event: null, ip: '10.40.2.12',
+    role: 'replica', upstream: 'gtp-prod', cpu: [4, 12], maxConn: 200, sizeGB: 412, growthGB: 0.44, tps: 40, read: 60, load: 0.4, resp: 5, cache: 99.4, event: null, ip: '10.40.2.12',
     apps: [['treasury-reporting', 6, 0.3], ['power-bi', 4, 0.2]],
     queries: [Q('gr-1', 'SELECT b.account_id, b.value_date, b.closing_balance FROM stmt.stmt_balance b WHERE b.value_date = @d', 'treasury-reporting', 30, 45, 418),
       Q('gr-2', 'SELECT r.erp, count(*) AS runs, sum(r.payments) AS payments FROM paymap.payment_run r WHERE r.created_at > @from GROUP BY r.erp', 'power-bi', 8, 120, 6)],
@@ -231,7 +231,7 @@ function simulatePg(name, p, t, stepSec = 60) {
   if (p.host) {
     const busy = loadBase / (p.load * 1.3);
     Object.assign(metrics, {
-      host_cpu_pct: Math.min(99, 8 + 52 * busy + 6 * n(60) + (scan ? 30 : 0) + (storm ? 6 : 0)),
+      host_cpu_pct: Math.min(99, (p.cpu?.[0] ?? 8) + (p.cpu?.[1] ?? 52) * busy + (p.cpu ? 2 : 6) * n(60) + (scan ? 30 : 0) + (storm ? 6 : 0)),
       host_mem_pct: Math.min(99, 68 + 6 * s + 3 * n(61) + (name === 'inventory-pg' ? 14 : 0)),
       host_disk_pct: Math.min(99, 100 * (size / GB + (p.host.otherGb ?? 22)) / p.host.diskGb + 0.4 * n(62)),
       host_load1: Math.max(0.05, load * 0.8 + 0.5 * n(63)),

@@ -339,7 +339,10 @@ export async function statusPage(svcs, { internal = false, now = new Date() } = 
       for (const o of occurrences(w, now, new Date(now.getTime() + 14 * DAY)).slice(0, 3)) upcoming.push({ title: internal ? w.title : 'Planned maintenance', start: o.start, end: o.end, impact: w.impact });
     }
     upcoming.sort((a, b) => new Date(a.start) - new Date(b.start));
-    out.push({ id: s.id, name: s.name, about: s.about, state: nowState.state, uptime: bars.pct, days: bars.days.map((d) => ({ day: d.day, pct: d.pct, downMin: d.downMin, plannedMin: d.plannedMin })),
+    // outside the team, "degraded" is what a person said, not every warning Hex raised; outages and maintenance show as they are
+    const open = updates.find((u) => u.state !== 'resolved' && Date.now() - new Date(u.at) < 86400e3 && updates.indexOf(u) === 0);
+    const shown = internal || ['outage', 'maintenance'].includes(nowState.state) ? nowState.state : open && open.impact !== 'none' ? (open.impact === 'outage' ? 'outage' : open.impact === 'maintenance' ? 'maintenance' : 'degraded') : 'operational';
+    out.push({ id: s.id, name: s.name, about: s.about, state: shown, uptime: bars.pct, days: bars.days.map((d) => ({ day: d.day, pct: d.pct, downMin: d.downMin, plannedMin: d.plannedMin })),
       updates, upcoming: upcoming.slice(0, 5), detail: internal ? { members: nowState.members, down: nowState.down } : undefined });
   }
   const worst = out.some((s) => s.state === 'outage') ? 'outage' : out.some((s) => s.state === 'degraded') ? 'degraded' : out.some((s) => s.state === 'maintenance') ? 'maintenance' : 'operational';

@@ -59,9 +59,13 @@ const gtpSchema = (remittance = 'nvarchar(70)') => {
 export async function loadOps(targets, now, made) {
   const tid = (n) => targets.find(([, name]) => name === n)?.[0];
   const users = Object.fromEntries((await many("SELECT id, split_part(name, ' ', 1) AS first FROM users")).map((u) => [u.first, u.id]));
-  const gp = tid('gtp-prod'), gr = tid('gtp-replica'), op = tid('orders-prod'), orr = tid('orders-replica'), bp = tid('billing-pg'), inv = tid('inventory-pg'), ax = tid('Axis app (sample)');
+  const gp = tid('gtp-prod'), gr = tid('gtp-replica'), op = tid('orders-prod'), orr = tid('orders-replica'), bp = tid('billing-pg'), inv = tid('inventory-pg'), ax = tid('Axis app');
   made.ops = { groups: [], searches: [], reviews: [], archives: [] };
   const ago = (ms) => new Date(now - ms);
+
+  // the samples' history is short and coarse, so rare messages first appear in the last day: count all of that as learned,
+  // leaving this morning's truncation error as the one new error
+  await q("UPDATE mon_log_patterns SET learning = true WHERE target_id = ANY($1) AND first_seen < $2", [targets.map(([t]) => t.id), new Date(now - 2 * H)]);
 
   // ---------- dependencies and tags
   if (gr && gp) await q('UPDATE mon_targets SET depends_on = $2 WHERE id = $1', [gr.id, [gp.id]]);
@@ -164,8 +168,10 @@ export async function loadOps(targets, now, made) {
   if (op) checks.push(await syn(op, 'Checkout lookup answers', 'SELECT id FROM orders ORDER BY created_at DESC LIMIT 1', { minRows: 1, maxMs: 200 }, ['hex']));
   if (bp) checks.push(await syn(bp, 'Billing answers', 'SELECT 1', { equals: '1', maxMs: 200 }, ['hex']));
   const siteNames = { [`agent:${dc?.id}`]: 'gtp-dc1', [`agent:${office.id}`]: 'treasury-office', hex: 'hex' };
-  // a day of runs every 5 minutes; yesterday 03:10 to 03:25 New York the office's VPN to the data centre dropped
-  const blipFrom = new Date(nyMidnight(1).getTime() + 3 * H + 10 * 60e3).getTime(), blipTo = blipFrom + 15 * 60e3;
+  // a day of runs every 5 minutes; at 03:10 New York (the last one before now) the office's VPN to the data centre dropped for 15 minutes
+  let blipFrom = nyMidnight(0).getTime() + 3 * H + 10 * 60e3;
+  if (blipFrom > now - 2 * H) blipFrom -= D;
+  const blipTo = blipFrom + 15 * 60e3;
   const R = [];
   for (const c of checks) for (const site of c.sites) for (let x = now - D; x < now - 30e3; x += 300e3) {
     const at = new Date(x);

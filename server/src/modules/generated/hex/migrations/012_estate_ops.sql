@@ -168,6 +168,8 @@ INSERT INTO mon_lifecycle (engine, major, name, released, mainstream_end, extend
   ('oracle', '19', 'Oracle Database 19c', '2019-04-25', '2029-12-31', '2032-12-31', 'Long-term release; Extended Support is paid.', 'https://www.oracle.com/support/lifetime-support/'),
   ('mysql', '8.4', 'MySQL 8.4 LTS', '2024-04-30', '2029-04-30', '2032-04-30', '', 'https://www.oracle.com/support/lifetime-support/'),
   ('mysql', '8.0', 'MySQL 8.0', '2018-04-19', '2023-04-30', '2026-04-30', '', 'https://www.oracle.com/support/lifetime-support/'),
+  ('mysql', 'mariadb-11.4', 'MariaDB 11.4 LTS', '2024-05-29', '2029-05-29', '2029-05-29', '', 'https://mariadb.org/about/#maintenance-policy'),
+  ('mysql', 'mariadb-10.11', 'MariaDB 10.11 LTS', '2023-02-16', '2028-02-16', '2028-02-16', '', 'https://mariadb.org/about/#maintenance-policy'),
   ('mongodb', '9.0', 'MongoDB 9.0', NULL, '2031-10-31', '2031-10-31', '', 'https://www.mongodb.com/legal/support-policy/lifecycles'),
   ('mongodb', '8.0', 'MongoDB 8.0', '2024-10-02', '2029-10-31', '2029-10-31', '', 'https://www.mongodb.com/legal/support-policy/lifecycles'),
   ('mongodb', '7.0', 'MongoDB 7.0', '2023-08-15', '2027-08-31', '2027-08-31', '', 'https://www.mongodb.com/legal/support-policy/lifecycles'),
