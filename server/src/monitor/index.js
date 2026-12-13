@@ -10,6 +10,7 @@ import * as snowflake from './collectors/snowflake.js';
 import { announce } from './channels.js';
 import { decide as maintDecide, logDecision as maintLog, notifyWindowPeople as maintNotify, maintTick } from './maintenance.js';
 import { baselinesOf, normalAt, evidenceFor, attachToProblem, touchProblem } from './insights.js';
+import { extras } from './collectors/extras.js';
 
 /** Collectors by engine. Each exports connect(t, password) → { query?, end }, collect(c, prev, t) and setupSql(db). */
 export const COLLECTORS = { postgres, sqlserver, oracle, mysql, mongodb, snowflake };
@@ -69,6 +70,11 @@ export const METRICS = {
   backup_full_age_sec: { name: 'Since last full backup', unit: 's', group: 'Backups and replication', about: 'SQL Server (msdb) and Oracle (RMAN): time since the last good full or incremental backup.' },
   slo_burn_1h: { name: 'SLO burn rate, last hour', unit: 'n', group: 'SLOs', about: 'How fast the error budget went in the last hour, as a multiple of the pace that uses it up exactly over the SLO window. Above 14.4, an hour costs 2% of the month’s budget.' },
   slo_burn_6h: { name: 'SLO burn rate, last 6 hours', unit: 'n', group: 'SLOs', about: 'The same over six hours. Above 6, the six hours cost 5% of the month’s budget.' },
+  log_matches: { name: 'Matching log lines', unit: 'n', group: 'Logs', about: 'For a log-count rule: lines matching its search in its window.' },
+  new_errors: { name: 'New error messages', unit: 'n', group: 'Logs', about: 'Error messages first seen on this database in the last hour, not yet marked as known.' },
+  jobs_failing: { name: 'Jobs failing', unit: 'n', group: 'Jobs', about: 'Scheduled jobs whose latest run failed (in the last week).' },
+  jobs_long: { name: 'Jobs running long', unit: 'n', group: 'Jobs', about: 'Jobs running more than three times as long as usual.' },
+  synthetic_failures: { name: 'Synthetic check failures in a row', unit: 'n', group: 'Health', about: 'The longest run of failures of any synthetic check on this database, from any site.' },
   backup_log_age_sec: { name: 'Since last log backup', unit: 's', group: 'Backups and replication', about: 'SQL Server log backups, or Oracle archived-log backups.' },
 };
 
@@ -123,6 +129,9 @@ export async function poll(id) {
       const prev = (await one("SELECT prev FROM mon_snapshots WHERE target_id = $1 AND kind = 'counters'", [id]))?.prev || null;
       c = await connectWithin(col, t, await open(t.secret));
       res = await col.collect(c, prev, t);
+      // jobs and structure, with the same connection and login
+      const ex = await extras(t.engine, c, prev?.extras || null).catch(() => null);
+      if (ex) { if (ex.jobs) res.jobs = ex.jobs; if (ex.schema) res.snapshots.schema = ex.schema; res.prev = { ...(res.prev || {}), extras: ex.prev }; }
     } catch (e) { error = String(e.message || e).slice(0, 500); }
     finally { if (c) await c.end().catch(() => {}); }
   }
@@ -139,8 +148,8 @@ export async function record(t, at, took, res, error, opts = {}) {
   const burn = await (await import('./slo.js')).countCheck(t, at, metrics, error).catch((e) => { console.error('slo', e.message); return {}; });
   for (const [k, v] of Object.entries(burn)) if (v !== null && v !== undefined) metrics[k] = v;
   // the settings and roles as they were, to spot what this check changed (drift and security)
-  const before = !error && (res.snapshots?.settings || res.snapshots?.roles)
-    ? Object.fromEntries((await many("SELECT kind, data FROM mon_snapshots WHERE target_id = $1 AND kind IN ('settings', 'roles')", [t.id])).map((r) => [r.kind, r.data])) : {};
+  const before = !error && (res.snapshots?.settings || res.snapshots?.roles || res.snapshots?.schema)
+    ? Object.fromEntries((await many("SELECT kind, data FROM mon_snapshots WHERE target_id = $1 AND kind IN ('settings', 'roles', 'schema')", [t.id])).map((r) => [r.kind, r.data])) : {};
   await tx(async (c) => {
     const keys = Object.keys(metrics).filter((k) => metrics[k] !== null && metrics[k] !== undefined && Number.isFinite(Number(metrics[k])));
     if (keys.length) await c.q(`INSERT INTO mon_points (target_id, metric, at, value) SELECT $1, m, $2, v FROM unnest($3::text[], $4::float8[]) AS x(m, v)
@@ -186,16 +195,22 @@ export async function record(t, at, took, res, error, opts = {}) {
     const gov = await import('./governance.js');
     await gov.afterRecord(t, at, res, before, opts).catch((e) => console.error('governance', e.message));
     if (res.logs?.length) await gov.fromLogs(t, res.logs, opts).catch((e) => console.error('logs', e.message));
+    // log patterns, jobs and structure; their numbers go to the rules with the rest
+    const ops = await (await import('./ops-routes.js')).afterRecordOps(t, at, res, before).catch((e) => { console.error('ops', e.message); return {}; });
+    for (const [k, v] of Object.entries(ops)) if (v !== null && v !== undefined) metrics[k] = v;
   }
   await evaluate(t, metrics, at, error, res, opts);
 }
 
 /** Check every rule that applies to this target against the numbers just collected. */
 export async function evaluate(t, metrics, at = new Date(), error = null, res = null, opts = {}) {
+  metrics = { ...metrics };
   const rules = await many('SELECT * FROM mon_rules WHERE enabled AND (target_id IS NULL OR target_id = $1) AND (engine IS NULL OR engine = $2)', [t.id, t.engine]);
   const out = { opened: [], resolved: [] };
   const bl = rules.some((r) => r.kind === 'baseline') ? await baselinesOf(t.id) : null;
   for (const r of rules) {
+    // a log-count rule counts its own search over its own window, on checks (not host-only readings)
+    if (r.kind === 'logs') { if (metrics.up === undefined) continue; metrics = { ...metrics, [r.metric]: await (await import('./search.js')).countLogs(t.id, r.options?.q || '', Number(r.options?.windowSec || 300), at) }; }
     const v = metrics[r.metric];
     if (v === null || v === undefined) continue; // no reading (e.g. the database is down, or the metric doesn’t apply): leave things as they are
     // an anomaly rule compares with what is normal for this hour of the week; until Hex has learned that, it waits
@@ -215,11 +230,13 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
         // planned maintenance: the window's alert workflow decides whether this opens, and who hears
         const md = await maintDecide(t, r.severity, r.metric, at).catch(() => null);
         if (md?.action === 'hold') { await maintLog(md, t, r.severity, r.metric, title, null, at); continue; }
-        const evidence = evidenceFor(r.metric, res, error);
-        const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen, kind, normal, evidence, maint_id, maint_action)
-          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14) ON CONFLICT DO NOTHING RETURNING *`,
-          [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, at, r.kind, normal ? JSON.stringify({ lo: normal.lo, hi: normal.hi, mean: normal.mean }) : null, evidence ? JSON.stringify(evidence) : null,
-            md?.w.id ?? null, md?.action ?? null]);
+        // something it depends on is down: open it, but hold it back from notifications (it follows from that)
+        const held = await (await import('./estate.js')).heldBy(t).catch(() => null);
+        const evidence = r.metric === 'synthetic_failures' && res?.synthetic ? { text: `“${res.synthetic.check}” failed from ${res.synthetic.site === 'hex' ? 'Hex' : 'an agent'}${res.synthetic.error ? `: ${res.synthetic.error}` : ''}.`, items: [] } : evidenceFor(r.metric, res, error);
+        const inc = await one(`INSERT INTO mon_incidents (rule_id, target_id, title, metric, severity, value, peak, threshold, op, opened_at, last_seen, kind, normal, evidence, maint_id, maint_action, held_by, held_reason)
+          VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT DO NOTHING RETURNING *`,
+          [r.id, t.id, title, r.metric, r.severity, v, r.threshold, r.op, at, r.kind === 'logs' ? 'threshold' : r.kind, normal ? JSON.stringify({ lo: normal.lo, hi: normal.hi, mean: normal.mean }) : null, evidence ? JSON.stringify(evidence) : null,
+            md?.w.id ?? null, md?.action ?? null, held?.by ?? null, held?.reason ?? null]);
         if (inc) {
           const what = normal ? `${METRICS[r.metric]?.name || r.metric} is ${fmt(r.metric, v)}; normal at this time is ${fmt(r.metric, normal.lo)} to ${fmt(r.metric, normal.hi)}.` : describe(r, v, error);
           await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'opened', $3)", [inc.id, at, what + (lasted >= 60 ? ` It had been ${normal ? 'unusual' : 'over the limit'} for ${fmtDur(Math.round(lasted))}.` : '') + (evidence?.text ? ` ${evidence.text}` : '')]);
@@ -230,8 +247,9 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
             await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'note', $3)", [inc.id, at,
               `During planned maintenance “${md.w.title}”. ${{ notify: 'Sent as usual', owner: 'Sent to the window’s owner and approver only', expected: 'Shown as expected; no one was notified' }[md.action]} (${md.rule}). If it’s still open ${md.w.grace_min} minutes after the window ends, Hex sends it as usual.`]);
           }
-          if (!opts.quiet && (!md || md.action === 'notify')) await announce('opened', inc, t, r).catch(() => {});
-          else if (!opts.quiet && md.action === 'owner') await maintNotify(md.w, `${inc.severity === 'critical' ? 'Critical' : 'Warning'} during maintenance: ${inc.title}`, r.note || '', `/hex/incidents/${inc.id}`, inc.severity).catch(() => {});
+          if (held) await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'note', $3)", [inc.id, at, `Held: ${held.reason}, and this database depends on it, so no one was notified. If it’s still open once that recovers, Hex sends it as usual.`]);
+          if (!opts.quiet && !held && (!md || md.action === 'notify')) await announce('opened', inc, t, r).catch(() => {});
+          else if (!opts.quiet && !held && md?.action === 'owner') await maintNotify(md.w, `${inc.severity === 'critical' ? 'Critical' : 'Warning'} during maintenance: ${inc.title}`, r.note || '', `/hex/incidents/${inc.id}`, inc.severity).catch(() => {});
         }
       }
     } else {
@@ -241,7 +259,9 @@ export async function evaluate(t, metrics, at = new Date(), error = null, res = 
         await q("INSERT INTO mon_incident_events (incident_id, at, kind, text) VALUES ($1, $2, 'cleared', $3)", [live.id, at, `Back to normal: ${fmt(r.metric, v)}.`]);
         await touchProblem(live.id);
         out.resolved.push(live);
-        if (!opts.quiet && !['expected', 'owner'].includes(live.maint_action)) await announce('cleared', live, t, r).catch(() => {});
+        if (!opts.quiet && !['expected', 'owner'].includes(live.maint_action) && !live.held_reason) await announce('cleared', live, t, r).catch(() => {});
+        // what depended on this database may now be released
+        if (r.metric === 'up' || r.severity === 'critical') await (await import('./estate.js')).releaseHeld({ announce: !opts.quiet, now: at }).catch(() => {});
       }
     }
   }
@@ -271,6 +291,9 @@ export async function tick({ concurrency = 4 } = {}) {
   busy = true;
   try {
     await maintTick().catch((e) => console.error('maintenance', e.message));
+    const estate = await import('./estate.js');
+    await estate.syntheticTick().catch((e) => console.error('synthetics', e.message));
+    await estate.releaseHeld().catch((e) => console.error('held', e.message));
     const due = await many(`SELECT id FROM mon_targets WHERE enabled AND mode IN ('direct', 'sample') AND (last_poll IS NULL OR last_poll + make_interval(secs => interval_sec) <= now() + interval '2 seconds') ORDER BY last_poll NULLS FIRST`);
     if (!due.length) return 'Nothing due';
     let i = 0, down = 0;
@@ -283,9 +306,20 @@ export async function tick({ concurrency = 4 } = {}) {
 /** Keep metrics for the retention period and resolved incidents for a year. */
 export async function cleanUp() {
   const { retentionDays } = await settings();
-  const a = await one(`WITH d AS (DELETE FROM mon_points WHERE at < now() - make_interval(days => $1) RETURNING 1) SELECT count(*)::int AS n FROM d`, [retentionDays]);
+  // the archive tier first: whole days past the retention period go to cheap storage before they're removed
+  const arch = await import('./archive.js');
+  const archived = await arch.archiveBeforeCleanup(retentionDays).catch((e) => { console.error('archive', e.message); return { archived: 0, failed: true }; });
+  const A = await arch.archiveSettings();
+  // with the archive on, only whole archived days go; a failed archive run keeps everything until the next try
+  const cutoffSql = A.enabled ? "date_trunc('day', now() - make_interval(days => $1), 'UTC')" : 'now() - make_interval(days => $1)';
+  if (A.enabled && archived.failed) return 'Couldn’t write to the archive; nothing removed';
+  const a = await one(`WITH d AS (DELETE FROM mon_points WHERE at < ${cutoffSql} RETURNING 1) SELECT count(*)::int AS n FROM d`, [retentionDays]);
   await q('DELETE FROM mon_ash WHERE at < now() - make_interval(days => $1)', [retentionDays]);
-  await q('DELETE FROM mon_logs WHERE at < now() - make_interval(days => $1)', [retentionDays]);
+  await q(`DELETE FROM mon_logs WHERE at < ${cutoffSql}`, [retentionDays]);
+  await q("DELETE FROM mon_synthetic_runs WHERE at < now() - interval '90 days'");
+  await q("DELETE FROM mon_job_runs WHERE started_at < now() - interval '400 days'");
+  await q("DELETE FROM mon_log_patterns WHERE last_seen < now() - interval '400 days'");
+  await q("DELETE FROM mon_schema_changes WHERE at < now() - interval '3 years'");
   await q('DELETE FROM mon_security WHERE at < now() - interval \'400 days\'');
   await q('DELETE FROM mon_deadlocks WHERE at < now() - interval \'90 days\'');
   await q('DELETE FROM mon_plan_changes WHERE at < now() - interval \'180 days\'');
@@ -293,5 +327,5 @@ export async function cleanUp() {
   await q('DELETE FROM mon_query_stats WHERE bucket < now() - make_interval(days => $1)', [Math.max(retentionDays, 8)]);
   await q("DELETE FROM mon_problems WHERE status = 'resolved' AND resolved_at < now() - interval '365 days'");
   const b = await one(`WITH d AS (DELETE FROM mon_incidents WHERE status = 'resolved' AND resolved_at < now() - interval '365 days' RETURNING 1) SELECT count(*)::int AS n FROM d`);
-  return `Removed ${a.n.toLocaleString('en-US')} readings and ${b.n} old incidents`;
+  return `${archived.archived ? `Archived ${archived.archived.toLocaleString('en-US')} rows; removed` : 'Removed'} ${a.n.toLocaleString('en-US')} readings and ${b.n} old incidents`;
 }

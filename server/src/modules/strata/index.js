@@ -263,17 +263,29 @@ export function extendStrata(m) {
     weekly: { title: ['Weekly', 'report'], sub: 'Monday to Sunday at a glance: incidents and how fast they were handled, downtime, SLOs, problems and their causes, maintenance done and coming, releases, storage and security, against the week before.', component: 'MonitorWeekly' },
     slo: { title: ['Service level', 'objectives'], sub: 'For each database: is it up, and does it answer fast enough, against its tier’s targets over a rolling window. The error budget is how much it may still fall short before it misses; burn-rate alerts warn when it’s going too fast.', component: 'MonitorSlo' },
     maint: { title: ['Planned', 'maintenance'], sub: 'Work planned on the databases, as cards and on a calendar, with change freezes from regional holidays and the business calendar. A DBA schedules each window and another approves it; each window decides which alerts still go out while it runs.', component: 'MonitorMaintenance' },
+    search: { title: ['Search', 'and logs'], sub: 'One box for logs, events, incidents, queries, security signals, structure changes and job runs. Save a search to chart it or alert on it; see error messages never seen before and who is busiest.', component: 'MonitorSearch' },
+    statusPage: { title: ['Status', 'pages'], sub: 'How each business service is doing, for people outside the DBA team: written updates, 90 days of uptime and planned work. Never database names or incident detail.', component: 'MonitorStatus' },
+    services: { title: ['Services and', 'availability'], sub: 'The databases behind each service people use. Uptime month by month, with planned maintenance left out, ready to share.', component: 'MonitorServices' },
+    jobs: { title: ['Scheduled', 'jobs'], sub: 'SQL Agent, pg_cron and Oracle Scheduler jobs, and ETL tools that report their runs: what failed, what is running long, and how each usually goes.', component: 'MonitorJobs' },
+    versions: { title: ['Versions and', 'support'], sub: 'Each database’s version and patch level against the vendor’s support dates, and builds behind the newest of the same version in your estate.', component: 'MonitorVersions' },
+    synthetics: { title: ['Synthetic', 'checks'], sub: 'A known read-only query on a schedule, from Hex and from agents in other sites. When it fails from one site and not another, the problem is the route, not the database.', component: 'MonitorSynthetics' },
+    dependencies: { title: ['Dependencies', ''], sub: 'What each database depends on. When one of those is down, alerts that follow from it are held back and sent only if they outlast it.', component: 'MonitorDependencies' },
+    discovery: { title: ['Auto-', 'discovery'], sub: 'Find database servers: scan address ranges from Hex or from an agent inside the network, and read cloud subscriptions. Add what you find with one click.', component: 'MonitorDiscovery' },
+    schema: { title: ['Schema', 'history'], sub: 'What changed in each database’s structure, and when: tables, columns and indexes, checked hourly with the monitoring login.', component: 'MonitorSchema' },
+    compliance: { title: ['Compliance', 'reports'], sub: 'For SOX and PCI audits: who has privileged access, who was given it, who reviewed it, and which changes were approved by someone other than the person who asked.', component: 'MonitorCompliance' },
+    costs: { title: ['Cloud', 'cost'], sub: 'What each database costs a month beside how much it’s used, with hints where it could be smaller (or needs to be bigger).', component: 'MonitorCosts' },
+    spaces: { title: ['Team', 'spaces'], sub: 'Each team’s own databases, rules and dashboards. Anyone can switch to a team’s space; an admin can restrict a team to only its own.', component: 'MonitorSpaces' },
     monTargets: { title: ['Monitored', 'databases'], sub: 'The databases Hex connects to, how, and how often. Use a read-only monitoring login; the password is encrypted and never shown again.', component: 'MonitorTargets' },
   });
   const nav = m.nav.map(([g, items]) => [g, items.filter(([id]) => id !== 'dbSchema')]).filter(([, items]) => items.length);
   nav.splice(1, 0, ['THIS APP’S DATABASE', [['dbHealth', 'Database health'], ['dbSchema', 'Table map'], ['dbChecks', 'Data checks'], ['dbJobs', 'Jobs and change log']]]);
-  nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['dashboards', 'Dashboards'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['slo', 'SLOs'], ['weekly', 'Weekly report'], ['topology', 'Topology'], ['tuning', 'Tuning'], ['fixes', 'Fixes']]]);
+  nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['search', 'Search and logs'], ['dashboards', 'Dashboards'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['slo', 'SLOs'], ['weekly', 'Weekly report'], ['statusPage', 'Status pages'], ['topology', 'Topology'], ['tuning', 'Tuning'], ['fixes', 'Fixes']]]);
   const est = nav.find(([g]) => g === 'ESTATE');
-  if (est) est[1].push(['maint', 'Maintenance']);
+  if (est) est[1].push(['maint', 'Maintenance'], ['services', 'Services and availability'], ['jobs', 'Scheduled jobs'], ['synthetics', 'Synthetic checks'], ['versions', 'Versions and support'], ['dependencies', 'Dependencies']);
   const gov = nav.find(([g]) => g === 'GOVERNANCE');
-  if (gov) gov[1].push(['drift', 'Config drift'], ['security', 'Security signals']);
+  if (gov) gov[1].push(['drift', 'Config drift'], ['security', 'Security signals'], ['schema', 'Schema history'], ['compliance', 'Compliance reports'], ['costs', 'Cloud cost']);
   // the Admin tab (admins and DBAs) and the Configure tab (everyone's own settings)
-  nav.push(['MONITORING SETUP', [['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases'], ['monAgents', 'Hex agents'], ['runbooks', 'Runbooks'], ['routing', 'Alert routing'], ['channels', 'Notification channels'], ['chatApps', 'Dex in Teams and Slack']]]);
+  nav.push(['MONITORING SETUP', [['alertRules', 'Alert rules'], ['monTargets', 'Monitored databases'], ['monAgents', 'Hex agents'], ['discovery', 'Auto-discovery'], ['spaces', 'Team spaces'], ['runbooks', 'Runbooks'], ['routing', 'Alert routing'], ['channels', 'Notification channels'], ['chatApps', 'Dex in Teams and Slack']]]);
   nav.push(['CONFIGURE', [['prefs', 'Preferences'], ['notifications', 'Notifications'], ['myAlerts', 'Alerts and digest'], ['digest', 'Daily digests'], ['dexChat', 'Dex in Teams and Slack']]]);
   m.nav = nav;
   m.pages.notifications = { title: ['Your', 'notifications'], sub: 'Alerts and updates from Hex.', component: 'Notifications' };

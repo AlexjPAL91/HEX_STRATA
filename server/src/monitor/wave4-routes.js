@@ -13,15 +13,21 @@ import { runbooksFor, FIXES, fixSql, runFix, buildWriteup, buildDigest, sendDige
 const TILE_TYPES = ['chart', 'number', 'load', 'capacity', 'fleet', 'incidents', 'problems', 'security', 'agents', 'text'];
 const tile = z.object({ id: z.string().max(40), type: z.enum(TILE_TYPES), w: z.coerce.number().int().min(2).max(12).default(4), h: z.coerce.number().int().min(1).max(4).default(2),
   title: z.string().max(120).default(''), config: z.record(z.any()).default({}) });
-const dashBody = z.object({ name: z.string().trim().min(1).max(120), shared: z.boolean().default(false), tiles: z.array(tile).max(40).default([]) });
+const dashBody = z.object({ name: z.string().trim().min(1).max(120), shared: z.boolean().default(false), tiles: z.array(tile).max(40).default([]), teamId: z.string().uuid().nullable().optional() });
 const id = (req) => Number(req.params.id) || 0;
 
 export default async function wave4Routes(app, { member, analyst, dba }) {
   /* ---------- dashboards ---------- */
   const shapeDash = (d, req) => ({ id: d.id, name: d.name, shared: d.shared, sample: d.sample, tiles: d.tiles, owner: d.owner_id ? { id: d.owner_id, name: d.owner } : null,
-    mine: d.owner_id === req.user.id, canEdit: d.owner_id === req.user.id || (d.shared && req.hexRole === 'dba'), updatedAt: d.updated_at });
-  const visible = 'SELECT d.*, u.name AS owner FROM dash_dashboards d LEFT JOIN users u ON u.id = d.owner_id WHERE (d.shared OR d.owner_id = $1)';
-  app.get('/api/dashboards', { preHandler: member }, async (req) => (await many(`${visible} ORDER BY d.shared DESC, d.name`, [req.user.id])).map((d) => shapeDash(d, req)));
+    mine: d.owner_id === req.user.id, canEdit: d.owner_id === req.user.id || (d.shared && req.hexRole === 'dba'), updatedAt: d.updated_at, teamId: d.team_id || null, team: d.team_name || null });
+  const visible = 'SELECT d.*, u.name AS owner, g.name AS team_name FROM dash_dashboards d LEFT JOIN users u ON u.id = d.owner_id LEFT JOIN user_groups g ON g.id = d.team_id WHERE (d.shared OR d.owner_id = $1)';
+  // team spaces: in a team's space, its boards and boards without a team; a restricted team never sees another team's shared boards
+  const teamOk = async (req) => {
+    const { teamFilter } = await import('./spaces.js');
+    const { space, restrictedTeams } = await teamFilter(req);
+    return (d) => (d.team_id ? (space ? d.team_id === space : restrictedTeams ? restrictedTeams.includes(d.team_id) : true) : restrictedTeams ? d.owner_id === req.user.id : true);
+  };
+  app.get('/api/dashboards', { preHandler: member }, async (req) => { const ok = await teamOk(req); return (await many(`${visible} ORDER BY d.shared DESC, d.name`, [req.user.id])).filter(ok).map((d) => shapeDash(d, req)); });
   app.get('/api/dashboards/:id', { preHandler: member }, async (req) => {
     const d = await one(`${visible} AND d.id = $2`, [req.user.id, id(req)]);
     if (!d) throw notFound('There’s no dashboard with that number, or it isn’t shared with you.');
@@ -29,9 +35,16 @@ export default async function wave4Routes(app, { member, analyst, dba }) {
   });
   app.post('/api/dashboards', { preHandler: member }, async (req) => {
     const b = parse(dashBody, req.body);
-    const d = await one('INSERT INTO dash_dashboards (name, owner_id, shared, tiles) VALUES ($1, $2, $3, $4) RETURNING *', [b.name, req.user.id, b.shared, JSON.stringify(b.tiles)]);
+    const d = await one('INSERT INTO dash_dashboards (name, owner_id, shared, tiles, team_id) VALUES ($1, $2, $3, $4, $5) RETURNING *', [b.name, req.user.id, b.shared, JSON.stringify(b.tiles), await teamFor(req, b.teamId)]);
     return shapeDash({ ...d, owner: req.user.name }, req);
   });
+  // a board can belong to one of your own teams (admins and DBAs: any team)
+  const teamFor = async (req, teamId) => {
+    if (!teamId) return null;
+    if (req.user.is_admin || req.hexRole === 'dba') return teamId;
+    if (!(await one('SELECT 1 FROM user_group_members WHERE group_id = $1 AND user_id = $2', [teamId, req.user.id]))) throw forbidden('You can only give a board to a team you’re in.');
+    return teamId;
+  };
   const editable = async (req) => {
     const d = await one('SELECT * FROM dash_dashboards WHERE id = $1', [id(req)]);
     if (!d || (!d.shared && d.owner_id !== req.user.id)) throw notFound();
@@ -41,7 +54,7 @@ export default async function wave4Routes(app, { member, analyst, dba }) {
   app.put('/api/dashboards/:id', { preHandler: member }, async (req) => {
     await editable(req);
     const b = parse(dashBody, req.body);
-    const d = await one('UPDATE dash_dashboards SET name = $2, shared = $3, tiles = $4, updated_at = now() WHERE id = $1 RETURNING *', [id(req), b.name, b.shared, JSON.stringify(b.tiles)]);
+    const d = await one('UPDATE dash_dashboards SET name = $2, shared = $3, tiles = $4, team_id = $5, updated_at = now() WHERE id = $1 RETURNING *', [id(req), b.name, b.shared, JSON.stringify(b.tiles), await teamFor(req, b.teamId)]);
     return shapeDash({ ...d, owner: (await one('SELECT name FROM users WHERE id = $1', [d.owner_id]))?.name }, req);
   });
   app.delete('/api/dashboards/:id', { preHandler: member }, async (req) => { await editable(req); await q('DELETE FROM dash_dashboards WHERE id = $1', [id(req)]); return { ok: true }; });

@@ -72,7 +72,7 @@ test('the agent says hello, checks its database, and sends host readings and log
   assert.equal(L.items.find((x) => x.level === 'SLOW').durationMs, 5321.402);
   assert.ok(L.top.length >= 3);
   const A = (await diego.call('GET', `/api/monitor/agents/${agentId}`)).json;
-  assert.equal(A.status, 'online'); assert.equal(A.version, '1.0.0');
+  assert.equal(A.status, 'online'); assert.equal(A.version, '1.1.0');
   assert.deepEqual(A.reported.databases.map((d) => d.target), ['plant-db', 'not-in-hex']);
   assert.equal(A.reported.logs[0].path, logFile);
   assert.ok(A.stats.reports >= 1 && A.stats.logLines === 3);

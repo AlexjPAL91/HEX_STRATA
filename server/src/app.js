@@ -54,6 +54,10 @@ export async function buildApp({ logger = { level: config.logLevel } } = {}) {
   await app.register(chatRoutes);
   // build pipelines report pushes with a shared secret (DEPLOY_WEBHOOK_SECRET)
   await app.register((await import('./monitor/maintenance.js')).deployHook);
+  // ETL tools report job runs the same way (JOBS_WEBHOOK_SECRET); public status pages; Acknowledge on a push notification (a signed token, POST only)
+  await app.register((await import('./monitor/ops-routes.js')).jobHook);
+  await app.register((await import('./monitor/estate.js')).publicStatusRoutes);
+  await app.register((await import('./monitor/govern.js')).pushAckRoute);
 
   // everything else under /api needs a signed-in person and the request header
   await app.register(async (api) => {

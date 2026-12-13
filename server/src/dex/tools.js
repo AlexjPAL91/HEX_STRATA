@@ -178,8 +178,9 @@ export const TOOLS = [
       if (!A.length) return { data, text: 'No Hex agents yet. Agents check databases Hex can’t reach directly; add one under **Hex agents**.', links: [{ label: 'Hex agents', to: '/hex/monAgents' }] };
       const lines = [`**${A.filter((a) => a.status === 'online').length} of ${A.length} agents online.**`];
       for (const a of A) {
-        const unknown = (a.reported?.databases || []).filter((d) => !a.targets.some((t) => t.name === d.target)).map((d) => d.target);
-        lines.push(`- **${a.name}** (${a.status === 'online' ? 'online' : a.status === 'offline' ? `not reporting for ${ago(a.lastSeen).replace(' ago', '')}` : a.status}) checks ${a.targets.map((t) => t.name).join(', ') || 'nothing in Hex yet'}${a.reported?.logs?.length ? `, reads ${plural(a.reported.logs.length, 'log', 'logs')}` : ''}${a.host?.diskPct > 90 ? `; its server’s disk is ${pct(a.host.diskPct)} full` : ''}${unknown.length ? `; its config names ${unknown.join(', ')}, which Hex doesn’t monitor` : ''}${a.outdated ? `; running ${a.version}, update to ${r.json.version}` : ''}.`);
+        const unknown = (a.reported?.databases || []).filter((d) => !d.synthetic && !a.targets.some((t) => t.name === d.target)).map((d) => d.target);
+        const syn = (a.reported?.databases || []).filter((d) => d.synthetic).map((d) => d.target);
+        lines.push(`- **${a.name}** (${a.status === 'online' ? 'online' : a.status === 'offline' ? `not reporting for ${ago(a.lastSeen).replace(' ago', '')}` : a.status}) checks ${a.targets.map((t) => t.name).join(', ') || (syn.length ? 'no databases itself' : 'nothing in Hex yet')}${syn.length ? `, runs synthetic checks against ${syn.join(', ')} from its site` : ''}${a.reported?.logs?.length ? `, reads ${plural(a.reported.logs.length, 'log', 'logs')}` : ''}${a.host?.diskPct > 90 ? `; its server’s disk is ${pct(a.host.diskPct)} full` : ''}${unknown.length ? `; its config names ${unknown.join(', ')}, which Hex doesn’t monitor` : ''}${a.outdated ? `; running ${a.version}, update to ${r.json.version}` : ''}.`);
       }
       return { data, text: lines.join('\n'), links: [{ label: 'Hex agents', to: '/hex/monAgents' }, ...A.filter((a) => a.status === 'offline').slice(0, 2).map((a) => ({ label: a.name, to: `/hex/monAgents?id=${a.id}` }))] };
     },

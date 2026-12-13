@@ -102,6 +102,8 @@ const TEXTS_PER_HOUR = 20;
 /** Email, text and call to the people named, by each person's own choices. */
 export async function deliverPersonal(userIds, a) {
   if (!userIds.length) return;
+  // phones and browsers that asked for push notifications
+  await (await import('./govern.js')).deliverPush(userIds, a).catch((e) => console.error('push', e.message));
   const people = await many(`SELECT u.id, u.email, u.name, p.email_on, p.email_min, p.phone, p.sms_on, p.sms_min, p.call_on, p.min_severity
     FROM users u LEFT JOIN mon_user_prefs p ON p.user_id = u.id WHERE u.id = ANY($1) AND u.status = 'active'`, [userIds]);
   const sev = SEV[a.severity] ?? 1;

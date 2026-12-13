@@ -23,14 +23,14 @@ const ask = async (who, message, extra = {}) => { const r = await who.call('POST
 test('built-in answers: the overview, problems, storage, agents and logs, from live Hex data', async () => {
   assert.equal((await diego.call('GET', '/api/dex/status')).json.mode, 'builtin');
   const o = await ask(diego, 'How is everything doing?');
-  assert.match(o.message.text, /5 databases monitored/);
+  assert.match(o.message.text, /7 databases monitored/);
   assert.deepEqual(o.message.tools, ['estate_overview']);
   assert.ok(o.message.links.some((l) => l.to === '/hex/monitor'));
   const s = await ask(diego, 'When will we run out of storage?');
   assert.deepEqual(s.message.tools, ['capacity']);
   assert.match(s.message.text, /inventory-pg|orders-prod|billing-pg/);
   const a = await ask(diego, 'What does each agent do?');
-  assert.match(a.message.text, /3 of 4 agents online/);
+  assert.match(a.message.text, /5 of 6 agents online/);
   assert.match(a.message.text, /plant-historian\*\* \(not reporting for/);
   assert.match(a.message.text, /plant-mes, which Hex doesn’t monitor/, 'says what it can’t match');
   const l = await ask(priya, 'Any errors in the inventory-pg log?');
@@ -111,7 +111,7 @@ test('if Claude can’t be reached, Dex answers built-in and says so', async () 
   assert.equal((await diego.call('GET', '/api/dex/status')).json.mode, 'claude');
   const r = await ask(diego, 'How is everything doing?');
   assert.equal(r.message.mode, 'builtin');
-  assert.match(r.message.text, /5 databases monitored/);
+  assert.match(r.message.text, /7 databases monitored/);
   assert.match(r.message.text, /Claude couldn’t be reached/);
   delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_URL;
 });

@@ -10,15 +10,18 @@ import * as mongodb from './collectors/mongodb.js';
 import * as snowflake from './collectors/snowflake.js';
 import { hostReadings } from './host.js';
 import { LogTail } from './logs.js';
+import { extras } from './collectors/extras.js';
+import { runCheck } from './collectors/synthetic.js';
+import { scan } from './collectors/discover.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 // the same collectors Hex uses; each engine's driver loads only when a database of that engine is checked
 const COLLECTORS = { postgres, sqlserver, oracle, mysql, mongodb, snowflake };
 
 export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch } = {}) {
   const base = String(cfg.hexUrl || '').replace(/\/+$/, '');
   if (!base || !cfg.token) throw new Error('The config needs hexUrl and token.');
-  const state = { targets: new Map(), prev: new Map(), tails: new Map(), helloAt: 0, timers: [] };
+  const state = { targets: new Map(), prev: new Map(), extra: new Map(), tails: new Map(), helloAt: 0, timers: [], scanning: false };
 
   async function call(path, body) {
     const res = await fetchFn(base + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.token}` }, body: JSON.stringify(body) });
@@ -29,7 +32,7 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
 
   async function hello() {
     const r = await call('/api/agent/hello', { version: VERSION, hostname: os.hostname(), os: `${os.type()} ${os.release()} (${os.arch()})`, startedAt: new Date(Date.now() - process.uptime() * 1000),
-      interval: cfg.interval || 60, host: cfg.host !== false, databases: (cfg.databases || []).map((d) => ({ target: d.target, engine: d.engine || 'postgres' })),
+      interval: cfg.interval || 60, host: cfg.host !== false, databases: (cfg.databases || []).map((d) => ({ target: d.target, engine: d.engine || 'postgres', synthetic: !!d.syntheticOnly })),
       logs: (cfg.logs || []).map((l) => ({ target: l.target, path: l.path, format: l.format || 'stderr' })) });
     state.targets = new Map(r.targets.map((t) => [t.name, t]));
     state.helloAt = Date.now();
@@ -50,6 +53,7 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
       await client.connect();
       const res = await col.collect(client, state.prev.get(t.id) || null);
       state.prev.set(t.id, res.prev);
+      await addExtras('postgres', client, t.id, res);
       const { prev, ...result } = res; // counters stay here; Hex doesn't need them
       return await call('/api/agent/report', { targetId: t.id, at: new Date(), took: Date.now() - t0, result });
     } catch (e) {
@@ -66,6 +70,7 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
       c = await col.connect(target, d.password ?? (d.privateKeyFile ? (await import('node:fs')).readFileSync(d.privateKeyFile, 'utf8') : ''));
       const res = await col.collect(c, state.prev.get(t.id) || null, target);
       state.prev.set(t.id, res.prev);
+      await addExtras(d.engine, c, t.id, res);
       const { prev, ...result } = res;
       return await call('/api/agent/report', { targetId: t.id, at: new Date(), took: Date.now() - t0, result });
     } catch (e) {
@@ -76,9 +81,65 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
     } finally { if (c) await c.end().catch(() => {}); }
   }
 
+  /** Jobs and structure, with the same connection; the watermarks stay on this machine. */
+  async function addExtras(engine, c, targetId, res) {
+    const ex = await extras(engine, c, state.extra.get(targetId) || null).catch(() => null);
+    if (!ex) return;
+    state.extra.set(targetId, ex.prev);
+    if (ex.jobs) res.jobs = ex.jobs;
+    if (ex.schema) res.snapshots.schema = ex.schema;
+  }
+
+  /** Open a connection to one database in the config, with the monitoring login. */
+  async function connectTo(d) {
+    const engine = d.engine || 'postgres';
+    if (engine === 'postgres') {
+      const client = new pg.Client({ connectionString: d.url, connectionTimeoutMillis: 10000, statement_timeout: 20000, application_name: 'Hex synthetic check', ssl: d.ssl === false ? false : d.ssl ? { rejectUnauthorized: d.ssl === 'verify' } : undefined });
+      await client.connect();
+      return client;
+    }
+    const col = COLLECTORS[engine];
+    return col.connect({ host: d.host, port: d.port || col.defaultPort, dbname: d.database || '', username: d.user || '', ssl: d.ssl === false ? 'disable' : d.ssl || 'prefer', options: { extra: d.extra || {} } },
+      d.password ?? (d.privateKeyFile ? (await import('node:fs')).readFileSync(d.privateKeyFile, 'utf8') : ''));
+  }
+
+  /** Synthetic checks Hex wants run from this agent's site, for databases in this config. */
+  async function runSynthetics() {
+    const r = await call('/api/agent/synthetics', {});
+    let n = 0;
+    for (const ck of r.checks || []) {
+      const d = (cfg.databases || []).find((x) => x.target === ck.target);
+      if (!d) { await call(`/api/agent/synthetics/${ck.id}`, { ok: false, error: `This agent has no login for ${ck.target} in its config.` }); continue; }
+      let c, res;
+      try { c = await connectTo(d); res = await runCheck(d.engine || 'postgres', c, ck); }
+      catch (e) { res = { ok: false, ms: null, value: null, error: String(e.message || e).slice(0, 900) }; }
+      finally { if (c) await c.end().catch(() => {}); }
+      await call(`/api/agent/synthetics/${ck.id}`, res);
+      n++;
+    }
+    return n;
+  }
+
+  /** Discovery scans Hex queued for this agent: run inside this network, one at a time. */
+  async function runDiscovery() {
+    if (state.scanning) return 0;
+    const r = await call('/api/agent/discovery', {});
+    for (const s of r.scans || []) {
+      state.scanning = true;
+      try {
+        const out = await scan({ cidrs: s.cidrs, ports: s.ports?.length ? s.ports : undefined });
+        await call(`/api/agent/discovery/${s.id}`, { found: out.found });
+        log(`discovery “${s.name}”: ${out.hosts} addresses, ${out.found.length} databases found`);
+      } catch (e) { await call(`/api/agent/discovery/${s.id}`, { error: String(e.message || e).slice(0, 900) }).catch(() => {}); }
+      finally { state.scanning = false; }
+    }
+    return (r.scans || []).length;
+  }
+
   async function checkDatabases() {
     if (Date.now() - state.helloAt > 10 * 60e3) await hello(); // pick up changes made in Hex every 10 minutes
     for (const d of cfg.databases || []) {
+      if (d.syntheticOnly) continue; // only for synthetic checks from this site
       try { await checkOne(d); } catch (e) { log(`couldn’t send ${d.target}: ${e.message}`); if (e.status === 403) state.helloAt = 0; }
     }
   }
@@ -139,6 +200,8 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
     if (!state.helloAt) await hello();
     await checkDatabases();
     try { await runFixes(); } catch (e) { log(`couldn’t check for fixes: ${e.message}`); }
+    try { await runSynthetics(); } catch (e) { log(`couldn’t run synthetic checks: ${e.message}`); }
+    runDiscovery().catch((e) => log(`couldn’t run discovery: ${e.message}`)); // can take minutes; the round doesn't wait
     try { await sendHost(); } catch (e) { log(`couldn’t send host readings: ${e.message}`); }
     try { await sendLogs(); } catch (e) { log(`couldn’t send log lines: ${e.message}`); }
   }
@@ -155,5 +218,5 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
   }
   const stop = () => { for (const t of state.timers) { clearTimeout(t); clearInterval(t); } state.timers = []; };
 
-  return { hello, checkDatabases, sendHost, sendLogs, runFixes, cycle, start, stop, state };
+  return { hello, checkDatabases, sendHost, sendLogs, runFixes, runSynthetics, runDiscovery, cycle, start, stop, state };
 }

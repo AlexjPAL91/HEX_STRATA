@@ -14,7 +14,8 @@ CREATE LOGIN hex_monitor WITH PASSWORD = 'change-me', CHECK_POLICY = ON;
 GRANT VIEW SERVER STATE TO hex_monitor;            -- sessions, waits, query statistics (2022+: VIEW SERVER PERFORMANCE STATE)
 GRANT VIEW ANY DEFINITION TO hex_monitor;          -- index and table definitions
 USE [${dbname}]; CREATE USER hex_monitor FOR LOGIN hex_monitor;
-USE msdb; CREATE USER hex_monitor FOR LOGIN hex_monitor; ALTER ROLE db_datareader ADD MEMBER hex_monitor;  -- backup history
+USE msdb; CREATE USER hex_monitor FOR LOGIN hex_monitor; ALTER ROLE db_datareader ADD MEMBER hex_monitor;  -- backup history and SQL Agent jobs
+-- Synthetic checks read your own tables: in the database, GRANT SELECT ON the tables a check reads TO hex_monitor;
 
 -- Azure SQL Database: in the user database, as its admin
 -- CREATE USER hex_monitor WITH PASSWORD = 'change-me';

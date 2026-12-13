@@ -53,6 +53,29 @@ export const PROFILES = {
     apps: [['axis-web', 16, 0.1], ['axis-worker', 5, 0.3], ['timeline-sync', 3, 0.2]],
     queries: [Q('ax-1', 'SELECT * FROM tasks WHERE owner_id = $1 AND status <> $2', 'axis-web', 600, 1.1, 14), Q('ax-2', 'UPDATE jobs SET last_start = $1 WHERE name = $2', 'axis-worker', 60, 0.8, 1)],
   },
+  // the Global Treasury Platform: SQL Server 2025 in an Always On pair in the GTP data centre, checked through its agent
+  'gtp-prod': {
+    engine: 'sqlserver', limitGb: 1024,
+    estate: { database: 'gtp-prod', platform: 'SQL Server 2025', runs: 'Global Treasury Platform: payments, bank statements, reference data and the audit trail', size: '412 GB', where_: 'GTP data centre (on premises)', status: 'Healthy' },
+    host: { name: 'gtp-sql01', diskGb: 1024, otherGb: 40, memGb: 256, cpus: 24, os: 'Windows Server 2025 (x64)' },
+    role: 'primary', maxConn: 200, sizeGB: 412, growthGB: 0.44, tps: 150, read: 30, load: 1.3, resp: 6, cache: 99.7, event: null, replica: 'gtp-replica', ip: '10.40.2.11',
+    apps: [['gtp-parser', 7, 0.3], ['gtp-cleanse', 6, 0.25], ['gtp-export', 4, 0.2], ['stmt-loader', 5, 0.3], ['treasury-connect', 12, 0.1], ['audit-zipper', 2, 0.2]],
+    queries: [Q('gp-1', 'INSERT INTO paymap.cleansed_payment (run_id, seq, payee_name, iban_token, amount, currency, remittance_info) VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7)', 'gtp-cleanse', 900, 0.6, 1),
+      Q('gp-2', 'SELECT TOP (@n) * FROM ref.bic_directory WHERE bic = @bic OR national_code = @code', 'gtp-parser', 2600, 0.4, 1),
+      Q('gp-3', 'INSERT INTO paymap.audit_line (run_id, seq, decision, rule_id, detail) VALUES (@p1, @p2, @p3, @p4, @p5)', 'gtp-cleanse', 3800, 0.3, 1),
+      Q('gp-4', 'SELECT l.* FROM stmt.stmt_line l WHERE l.account_id = @a AND l.value_date >= @d ORDER BY l.value_date', 'treasury-connect', 700, 2.2, 140),
+      Q('gp-5', 'UPDATE paymap.payment_run SET status = @s, kyriba_ack_at = SYSUTCDATETIME() WHERE run_id = @r', 'gtp-export', 30, 1.1, 1),
+      Q('gp-6', 'INSERT INTO stmt.stmt_line (file_id, account_id, value_date, amount, bank_code, text) SELECT @f, account_id, value_date, amount, bank_code, text FROM #lines', 'stmt-loader', 40, 180, 2600),
+      Q('gp-7', 'INSERT INTO ops.audit_event (at, actor, action, object, detail) VALUES (SYSUTCDATETIME(), @a, @b, @o, @d)', 'audit-zipper', 1500, 0.2, 1)],
+  },
+  'gtp-replica': {
+    engine: 'sqlserver', limitGb: 1024,
+    host: { name: 'gtp-sql02', diskGb: 1024, otherGb: 40, memGb: 256, cpus: 24, os: 'Windows Server 2025 (x64)' },
+    role: 'replica', upstream: 'gtp-prod', maxConn: 200, sizeGB: 412, growthGB: 0.44, tps: 40, read: 60, load: 0.4, resp: 5, cache: 99.4, event: null, ip: '10.40.2.12',
+    apps: [['treasury-reporting', 6, 0.3], ['power-bi', 4, 0.2]],
+    queries: [Q('gr-1', 'SELECT b.account_id, b.value_date, b.closing_balance FROM stmt.stmt_balance b WHERE b.value_date = @d', 'treasury-reporting', 30, 45, 418),
+      Q('gr-2', 'SELECT r.erp, count(*) AS runs, sum(r.payments) AS payments FROM paymap.payment_run r WHERE r.created_at > @from GROUP BY r.erp', 'power-bi', 8, 120, 6)],
+  },
   'inventory-pg': {
     limitGb: 50,
     host: { name: 'wh-db-01', diskGb: 60, otherGb: 6.6, memGb: 16, cpus: 4, os: 'Windows Server 2022 (x64)' },
@@ -88,6 +111,44 @@ function eventAt(p, t) {
 
 /** One simulated check: the same shape a real collector returns. */
 export function simulate(name, p, t, stepSec = 60) {
+  const r = simulatePg(name, p, t, stepSec);
+  return p.engine === 'sqlserver' ? sqlserverize(name, p, t, r) : r;
+}
+
+/** Turn a simulated check into what the SQL Server collector returns: its metrics, version, Always On, msdb backups and files. */
+function sqlserverize(name, p, t, r) {
+  const seed = keyOf(name), n = (k) => noise(t, seed + k), m = r.metrics;
+  const replica = p.role === 'replica';
+  // full backup Sundays 02:00, differential daily 14:00, log every 15 minutes (New York time); the primary takes them
+  const ny = new Date(t - 5 * 3600e3);
+  const sinceSunday = ((ny.getUTCDay() * 24 + ny.getUTCHours() - 2) * 3600 + ny.getUTCMinutes() * 60 + 7 * 86400) % (7 * 86400);
+  const logAge = (ny.getUTCMinutes() % 15) * 60 + 40;
+  for (const k of ['xid_age_pct', 'archive_age_sec', 'archive_failures', 'temp_bytes_per_sec', 'rows_written_per_sec', 'rows_read_per_sec', 'rollbacks_per_sec']) delete m[k];
+  Object.assign(m, { queries_per_sec: m.tps * 3.4, page_life_sec: 3600 + 2400 * n(70) - (shape(t) > 0.8 ? 900 : 0), log_used_pct: replica ? null : 8 + 20 * (logAge / 900) + 4 * n(71),
+    backup_full_age_sec: replica ? null : sinceSunday, backup_log_age_sec: replica ? null : logAge, connections_pct: null });
+  const version = replica ? 'SQL Server 17.0.4005.7' : 'SQL Server 17.0.4015.4';
+  const build = replica ? '17.0.4005.7' : '17.0.4015.4';
+  const started = new Date(Date.now() - 21 * 86400e3 - seed * 1000);
+  const lag = m.replication_lag_sec ?? 0.4;
+  r.snapshots.info = { engine: 'sqlserver', version: `SQL Server ${build}`, versionFull: `Microsoft SQL Server 2025 (${replica ? 'RTM-CU1' : 'RTM-CU2'}) - ${build} (X64) Enterprise Edition (64-bit) on Windows Server 2025 Datacenter`, edition: 'Enterprise Edition (64-bit)',
+    started, role: replica ? 'replica' : 'primary', database: 'GTP', maxConnections: p.maxConn, recoveryModel: 'FULL', cpus: p.host.cpus, pgStatStatements: true, waits: {}, serverConnections: m.server_connections, sample: true };
+  r.snapshots.replication = replica ? { role: 'replica', standbys: [], slots: [], replica: { lag, upstream: 'gtp-sql01', receiver: 'SYNCHRONIZED', received: '', replayed: '' } }
+    : { role: 'primary', standbys: [{ name: 'gtp-sql02 (GTP-AG)', client: 'gtp-sql02', state: 'SYNCHRONIZED · HEALTHY', sync_state: 'sync', write_lag: null, replay_lag: lag, behind_bytes: Math.round(lag * 900 * 1024) }], slots: [], replica: null };
+  const iso = (sec) => `${new Date(t - sec * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC`;
+  r.snapshots.backups = replica ? { engine: 'sqlserver', title: 'Backups', facts: [{ label: 'Backups', value: 'Taken on the primary (gtp-sql01); this secondary is in the same availability group.' }], items: [], columns: ['Type', 'Finished', 'Size', 'Took', 'Device'] }
+    : { engine: 'sqlserver', title: 'Backups', columns: ['Type', 'Finished', 'Size', 'Took', 'Device'],
+      facts: [{ label: 'Recovery model', value: 'FULL' }, { label: 'Last full', value: iso(sinceSunday), status: 'good' }, { label: 'Last differential', value: iso((((ny.getUTCHours() - 14 + 24) % 24) * 3600 + ny.getUTCMinutes() * 60)) }, { label: 'Last log', value: iso(logAge), status: 'good' }],
+      items: [['Log', new Date(t - logAge * 1000), 410 * MB, 9, '\\\\gtp-backup01\\sql\\GTP\\log\\GTP_log.trn'], ['Log', new Date(t - (logAge + 900) * 1000), 380 * MB, 8, '\\\\gtp-backup01\\sql\\GTP\\log\\GTP_log.trn'],
+        ['Full', new Date(t - sinceSunday * 1000), 96 * GB, 2280, '\\\\gtp-backup01\\sql\\GTP\\full\\GTP_full.bak']] };
+  r.snapshots.engine = { panels: [{ title: 'Database files', sub: 'Data and log files, how full they are and how they grow', columns: ['File', 'Kind', 'Size', 'Used', 'Used %', 'Limit', 'Grows by', 'Path'],
+    units: [null, null, 'bytes', 'bytes', 'pct', 'bytes', null, null],
+    rows: [['GTP_data', 'Data', 520 * GB, m.db_size_bytes, (100 * m.db_size_bytes) / (520 * GB), null, '1024 MB', 'E:\\SQLData\\GTP.mdf'], ['GTP_log', 'Log', 64 * GB, (64 * GB * (m.log_used_pct || 10)) / 100, m.log_used_pct || 10, 128 * GB, '8192 MB', 'L:\\SQLLogs\\GTP_log.ldf']] }] };
+  r.snapshots.sessions.items = r.snapshots.sessions.items.map((x) => ({ ...x, db: 'GTP', user: x.app === 'treasury-connect' ? 'CORP\\svc_treasury_connect' : `svc_${x.app.replace(/-/g, '_')}`, wait: x.wait ? x.wait.replace('IO: DataFileRead', 'IO: PAGEIOLATCH_SH').replace('Client: ClientRead', 'Client: ASYNC_NETWORK_IO') : null }));
+  delete r.snapshots.settings; delete r.snapshots.roles; delete r.snapshots.tables; delete r.snapshots.indexes;
+  return r;
+}
+
+function simulatePg(name, p, t, stepSec = 60) {
   const s = shape(t), seed = keyOf(name), n = (k) => noise(t, seed + k);
   const ev = eventAt(p, t);
   const storm = ev?.kind === 'lockstorm', scan = ev?.kind === 'scan';
@@ -127,7 +188,7 @@ export function simulate(name, p, t, stepSec = 60) {
   const connections = sessions.length;
   const serverConnections = connections + 6;
   // queries: calls and time since the last check; one got slower yesterday, one reads a whole table during the scan
-  const yesterday = Date.now() - 20 * 3600e3;
+  const yesterday = Date.now() - 23 * 3600e3;
   const deltas = p.queries.map((x, i) => {
     const calls = Math.max(0, Math.round(x.cpm * (stepSec / 60) * (x.cpm < 1 ? 1 : s) * (0.9 + 0.2 * n(20 + i)) * (storm && x.id === 'op-3' ? 0.3 : 1)));
     if (x.cpm < 1 && !(storm && ev.k === 0)) return null; // the archive batch runs once per storm
@@ -204,6 +265,11 @@ export function simulate(name, p, t, stepSec = 60) {
   };
 }
 
+// the GTP truncation errors start 40 minutes before the samples load, and carry on
+let NEW_ERROR_FROM = null;
+const SAMPLE_NEW_ERROR_FROM = () => NEW_ERROR_FROM ?? (Date.now() - 40 * 60e3);
+export const setNewErrorFrom = (t) => { NEW_ERROR_FROM = t; };
+
 /** The log lines a sample database writes in one step: its usual errors, plus what its trouble looks like in a log. */
 function sampleLogs(name, p, t, stepSec, ev) {
   const seed = keyOf(name) + 500, out = [];
@@ -223,6 +289,15 @@ function sampleLogs(name, p, t, stepSec, ev) {
   } else if (name === 'orders-replica') {
     for (let i = times(0.03 * busy, 1); i-- > 0;) add(1 + i, 'SLOW', 'SELECT date_trunc($1, created_at), count(*), sum(total) FROM orders WHERE created_at > $2 GROUP BY 1', { durationMs: 1100 + 2000 * noise(t, seed + 10 + i), user: 'bi_reader', app: 'bi-dashboards' });
     if (ev?.kind === 'lag') for (let i = times(0.8, 2); i-- > 0;) add(30 + i, 'ERROR', 'canceling statement due to conflict with recovery', { detail: 'DETAIL: User query might have needed to see row versions that must be removed.\nSTATEMENT: SELECT * FROM order_lines WHERE order_id = ANY($1)', user: 'etl', app: 'reporting-etl' });
+  } else if (name === 'gtp-prod') {
+    const ny = new Date(t - 5 * 3600e3), h = ny.getUTCHours();
+    // the JD Edwards connector's password was changed at the ERP end but not in its SFTP relay: it retries around its runs
+    if (h === 12) for (let i = times(0.35, 1); i-- > 0;) add(1 + i, 'ERROR', "Login failed for user 'svc_jde_sftp'. Reason: Password did not match that for the login provided.", { detail: 'Error: 18456, Severity: 14, State: 8. [CLIENT: 10.40.7.22]', user: 'svc_jde_sftp', app: 'jde-sftp-relay' });
+    if (ny.getUTCMinutes() % 15 === 0) add(10, 'LOG', 'Log was backed up. Database: GTP, first LSN: 41733:2240:1, last LSN: 41733:9620:1, number of dump devices: 1.', { detail: 'This is an informational message only. No user action is required.', user: 'NT SERVICE\\SQLSERVERAGENT', app: 'SQLAgent - Job' });
+    for (let i = times(0.02 * busy, 2); i-- > 0;) add(20 + i, 'SLOW', 'INSERT INTO stmt.stmt_line (file_id, account_id, value_date, amount, bank_code, text) SELECT @f, account_id, value_date, amount, bank_code, text FROM #lines', { durationMs: 6000 + 9000 * noise(t, seed + 30 + i), user: 'svc_stmt_loader', app: 'stmt-loader' });
+    if (noise(t, seed + 77) < 0.004) add(30, 'ERROR', 'Transaction (Process ID 87) was deadlocked on lock resources with another process and has been chosen as the deadlock victim. Rerun the transaction.', { detail: 'Error: 1205, Severity: 13, State: 51.', user: 'svc_gtp_cleanse', app: 'gtp-cleanse' });
+    // since this morning's change to paymap.cleansed_payment (remittance_info shortened to 70 characters), long remittance text no longer fits
+    if (t > SAMPLE_NEW_ERROR_FROM()) for (let i = times(0.5, 3); i-- > 0;) add(40 + i, 'ERROR', "String or binary data would be truncated in table 'GTP.paymap.cleansed_payment', column 'remittance_info'. Truncated value: 'INV 2026-118842 / 2026-118843 / 2026-118851 PARTIAL SETTLEMENT PER AGREEMEN'.", { detail: 'Error: 2628, Severity: 16, State: 1. The statement has been terminated.', user: 'svc_gtp_cleanse', app: 'gtp-cleanse' });
   } else if (name === 'inventory-pg') {
     // a scanner with an expired password retries every few minutes during the warehouse day
     const burst = new Date(t).getUTCHours() === 14 && new Date(t).getUTCMinutes() < 15 ? 2 : 0; // once a day, after the scanners' shift change
@@ -236,8 +311,9 @@ function sampleLogs(name, p, t, stepSec, ev) {
 const SAMPLE_AGENTS = [
   { name: 'orders-db01', profile: 'orders-prod', note: 'On pg-orders-01 in the Azure East US network. Reads the PostgreSQL log.', logs: '/var/log/postgresql/postgresql-*.log' },
   { name: 'orders-db02', profile: 'orders-replica', note: 'On the reporting replica.', logs: '/var/log/postgresql/postgresql-*.log' },
+  { name: 'gtp-dc1', profile: 'gtp-prod', note: 'In the GTP data centre, on the Always On primary. Checks both GTP databases and reads the SQL Server error log; runs synthetic checks and discovery from inside that network.', logs: 'L:\\MSSQL17.MSSQLSERVER\\MSSQL\\Log\\ERRORLOG', format: 'sqlserver', version: '1.1.0' },
   { name: 'warehouse-01', profile: 'inventory-pg', note: 'Warehouse network; Windows service.', logs: 'D:\\PostgreSQL\\16\\data\\log\\postgresql-*.csv', format: 'csv', version: '0.9.2' },
-  { name: 'plant-historian', profile: null, note: 'Plant floor network. Stopped reporting after the plant firewall change.', offline: true },
+  { name: 'plant-historian', profile: null, note: 'Plant floor network. Stopped reporting after the plant firewall change.', offline: true, version: '1.0.0' },
 ];
 
 /* ---------- loading and removing ---------- */
@@ -277,8 +353,9 @@ export async function loadSamples(log = () => {}) {
     for (const [name, p] of Object.entries(PROFILES)) {
       const est = await one('SELECT id FROM str_dbestate WHERE database = $1', [p.estate?.database || p.estateName || name]);
       const t = await one(`INSERT INTO mon_targets (name, estate_id, engine, mode, host, port, dbname, username, interval_sec, enabled, options, state, last_poll, last_ok)
-        VALUES ($1, $2, 'postgres', 'sample', $3, 5432, $4, 'hex_monitor', 60, true, $5, 'up', now(), now()) RETURNING *`,
-        [name === 'Axis app' ? 'Axis app (sample)' : name, est?.id || null, name, name.replace(/\W+/g, '_').toLowerCase(), JSON.stringify({ sample: true, profile: name, storageLimitGb: p.limitGb || null })]);
+        VALUES ($1, $2, $6, 'sample', $3, $7, $4, 'hex_monitor', 60, true, $5, 'up', now(), now()) RETURNING *`,
+        [name === 'Axis app' ? 'Axis app (sample)' : name, est?.id || null, p.host?.name && p.engine === 'sqlserver' ? `${p.host.name}.gtp.corp` : name, p.engine === 'sqlserver' ? 'GTP' : name.replace(/\W+/g, '_').toLowerCase(),
+          JSON.stringify({ sample: true, profile: name, storageLimitGb: p.limitGb || null }), p.engine || 'postgres', p.engine === 'sqlserver' ? 1433 : 5432]);
       targets.push([t, name, p]);
     }
     const now = Date.now();
@@ -314,7 +391,8 @@ export async function loadSamples(log = () => {}) {
         // deadlocks and failed sign-in bursts, hour by hour as they would have arrived
         const byHour = new Map();
         for (const l of logs) { const h = Math.floor(l.at.getTime() / 3600e3); if (!byHour.has(h)) byHour.set(h, []); byHour.get(h).push(l); }
-        for (const h of [...byHour.keys()].sort()) await fromLogs(t, byHour.get(h), { quiet: true });
+        const { learnPatterns } = await import('./search.js');
+        for (const h of [...byHour.keys()].sort()) { await fromLogs(t, byHour.get(h), { quiet: true }); await learnPatterns(t.id, byHour.get(h)); }
       }
       await q(`INSERT INTO mon_queries (target_id, queryid, query, first_seen, last_seen) SELECT $1, id, qt, now() - interval '7 days', now() FROM unnest($2::text[], $3::text[]) AS x(id, qt) ON CONFLICT DO NOTHING`,
         [t.id, [...texts.keys()], [...texts.values()]]);
@@ -330,7 +408,7 @@ export async function loadSamples(log = () => {}) {
     // a few events, so the markers on the charts tell a story
     const tid = (n) => targets.find(([, name]) => name === n)?.[0].id;
     for (const [n, hoursAgo, kind, title, detail] of [['orders-prod', 50, 'deploy', 'orders-api v4.12', 'Faster checkout path; new index on orders(customer_id, created_at).'],
-      ['billing-pg', 20, 'deploy', 'billing-service v2.3', 'New payments lookup joins invoices. Payments queries have been slower since.'],
+      ['billing-pg', 23, 'deploy', 'billing-service v2.3', 'New payments lookup joins invoices. Payments queries have been slower since.'],
       ['billing-pg', 30, 'config', 'work_mem 4MB → 16MB', 'Fewer sorts spilling to disk.'], ['inventory-pg', 70, 'restart', 'Server restarted', 'Monthly patching.'],
       [null, 26, 'maintenance', 'Network maintenance, Azure East US', 'Planned; 20 minutes.']])
       await q("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, now() - make_interval(hours => $2), $3, $4, $5, 'sample')", [n ? tid(n) : null, hoursAgo, kind, title, detail]);
@@ -354,6 +432,9 @@ export async function loadSamples(log = () => {}) {
     await (await import('./sample-maint.js')).loadMaintenance(targets, now);
     log('sample SLO history');
     await (await import('./sample-slo.js')).loadSlo(targets, now);
+    log('sample search, estate and governance');
+    for (const x of targets) x[0] = await one('SELECT * FROM mon_targets WHERE id = $1', [x[0].id]);
+    await (await import('./sample-ops.js')).loadOps(targets, now, made);
     await setState({ state: 'ready', at: new Date(), made });
     return { loaded: targets.length };
   } catch (e) {
@@ -369,14 +450,15 @@ async function sampleAgents(targets, now) {
     const p = a.profile && PROFILES[a.profile], t = a.profile && targets.find(([, name]) => name === a.profile)?.[0];
     const lastSeen = a.offline ? new Date(now - 52 * 3600e3) : new Date(now);
     const reported = a.offline ? { interval: 60, host: true, databases: [{ target: 'plant-historian', engine: 'postgres' }, { target: 'plant-mes', engine: 'postgres' }], logs: [] }
-      : { interval: 60, host: true, databases: [{ target: a.profile, engine: 'postgres' }], logs: [{ target: a.profile, path: a.logs, format: a.format || 'stderr' }] };
+      : { interval: 60, host: true, databases: [a.profile, ...(a.name === 'gtp-dc1' ? ['gtp-replica'] : [])].map((x) => ({ target: x, engine: PROFILES[x].engine || 'postgres' })), logs: [{ target: a.profile, path: a.logs, format: a.format || 'stderr' }] };
     const host = p ? { cpus: p.host.cpus, memBytes: p.host.memGb * 1024 ** 3, uptimeSec: 9 * 86400 } : { cpus: 8, memBytes: 32 * 1024 ** 3, uptimeSec: 40 * 86400 };
     const g = await one(`INSERT INTO mon_agents (name, token_hash, token_hint, sample, note, created_at, last_seen, version, hostname, os, ip, started_at, reported, host, stats)
       VALUES ($1, $2, $3, true, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
-      [a.name, 'sample-' + crypto.randomBytes(16).toString('hex'), 'demo', a.note, new Date(now - 30 * 86400e3), lastSeen, a.version || '1.0.0', p ? p.host.name : 'plant-gw-01', p ? p.host.os : 'Ubuntu 20.04 (x64)',
+      [a.name, 'sample-' + crypto.randomBytes(16).toString('hex'), 'demo', a.note, new Date(now - 30 * 86400e3), lastSeen, a.version || '1.1.0', p ? p.host.name : 'plant-gw-01', p ? p.host.os : 'Ubuntu 20.04 (x64)',
         p ? p.ip : '10.20.1.4', new Date(now - 9 * 86400e3), JSON.stringify(reported), JSON.stringify(host),
         JSON.stringify(a.offline ? { reports: 41210, hostReports: 41190, logLines: 0, errors: 12 } : { reports: 12960, hostReports: 12960, logLines: 0, errors: 0, lastAt: new Date(now) })]);
     if (t) await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [t.id, g.id]);
+    if (a.name === 'gtp-dc1') { const r2 = targets.find(([, name]) => name === 'gtp-replica')?.[0]; if (r2) await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [r2.id, g.id]); }
     const act = (hoursAgo, kind, message) => q('INSERT INTO mon_agent_activity (agent_id, at, kind, message, target_id) VALUES ($1, $2, $3, $4, $5)', [g.id, new Date(now - hoursAgo * 3600e3), kind, message, t?.id || null]);
     await act(30 * 24, 'created', 'Added by Alex Jackson');
     if (a.offline) {
@@ -384,7 +466,7 @@ async function sampleAgents(targets, now) {
       await act(54, 'error', '“plant-historian” isn’t a monitored database set to “through an agent” in Hex. Add it under Monitored databases with the same name.');
       await act(54, 'error', '“plant-mes” isn’t a monitored database set to “through an agent” in Hex. Add it under Monitored databases with the same name.');
     } else {
-      await act(9 * 24, 'hello', `Started: version ${a.version || '1.0.0'} on ${p.host.name} (${p.host.os}), 1 of 1 databases recognised`);
+      await act(9 * 24, 'hello', `Started: version ${a.version || '1.1.0'} on ${p.host.name} (${p.host.os}), ${a.name === 'gtp-dc1' ? '2 of 2' : '1 of 1'} databases recognised`);
       if (a.name === 'orders-db01') { await act(70, 'token', 'New token issued by Morgan Lee; the old one stopped working'); await act(69.9, 'hello', `Started: version 1.0.0 on ${p.host.name} (${p.host.os}), 1 of 1 databases recognised`); }
       if (a.name === 'warehouse-01') await act(20, 'error', 'Couldn’t check inventory-pg: timeout expired (the warehouse VPN dropped for 4 minutes)');
     }
@@ -403,6 +485,7 @@ export async function removeSamples() {
   await q("DELETE FROM mon_events WHERE source = 'sample'");
   await (await import('./sample-wave4.js')).removeWave4(st.made);
   await (await import('./sample-maint.js')).removeMaintenance();
+  await (await import('./sample-ops.js')).removeOps(st.made);
   await q("DELETE FROM mon_problems WHERE NOT EXISTS (SELECT 1 FROM mon_targets t WHERE t.id = mon_problems.target_id)");
   await setState({ state: 'none', at: new Date() });
   return { removed: n };
@@ -415,3 +498,6 @@ export function sampleCheck(t, at) {
   if (!p) return null;
   return simulate(name, p, at.getTime(), t.interval_sec || 60);
 }
+
+/** A sample database's log lines for one step at time t (the archive samples use it). */
+export const sampleLogsAt = (name, t, stepSec = 60) => sampleLogs(name, PROFILES[name], t, stepSec, eventAt(PROFILES[name], t));

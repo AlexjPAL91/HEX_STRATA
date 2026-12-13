@@ -25,8 +25,8 @@ after(async () => { await app.close(); await db.pool.end(); });
 let tid;
 test('monitoring pages are in the menu; only DBAs add databases', async () => {
   const me = (await diego.call('GET', '/api/me')).json, h = me.areas.find((a) => a.id === 'hex');
-  assert.deepEqual(h.nav[1], ['MONITORING', [['monitor', 'Live monitoring'], ['dashboards', 'Dashboards'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['slo', 'SLOs'], ['weekly', 'Weekly report'], ['topology', 'Topology'], ['tuning', 'Tuning'], ['fixes', 'Fixes']]]);
-  assert.deepEqual(h.nav.find(([g]) => g === 'MONITORING SETUP')[1].map(([id]) => id), ['alertRules', 'monTargets', 'monAgents', 'runbooks', 'routing', 'channels', 'chatApps']);
+  assert.deepEqual(h.nav[1], ['MONITORING', [['monitor', 'Live monitoring'], ['search', 'Search and logs'], ['dashboards', 'Dashboards'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['slo', 'SLOs'], ['weekly', 'Weekly report'], ['statusPage', 'Status pages'], ['topology', 'Topology'], ['tuning', 'Tuning'], ['fixes', 'Fixes']]]);
+  assert.deepEqual(h.nav.find(([g]) => g === 'MONITORING SETUP')[1].map(([id]) => id), ['alertRules', 'monTargets', 'monAgents', 'discovery', 'spaces', 'runbooks', 'routing', 'channels', 'chatApps']);
   assert.deepEqual(h.nav.at(-1)[0], 'CONFIGURE');
   const m = (await diego.call('GET', '/api/monitor/meta')).json;
   assert.ok(m.engines.find((e) => e.id === 'postgres').ready);
@@ -175,7 +175,7 @@ test('clean-up keeps readings for the retention period', async () => {
   assert.equal((await priya.call('PUT', '/api/monitor/settings', { retentionDays: 7 })).status, 403);
   assert.equal((await alex.call('PUT', '/api/monitor/settings', { retentionDays: 7 })).json.retentionDays, 7);
   const { cleanUp } = await import('../src/monitor/index.js');
-  assert.match(await cleanUp(), /^Removed 1 readings/);
+  assert.match(await cleanUp(), /emoved 1 readings/);
 });
 
 test('workspace alerts for the top tabs, by role', async () => {

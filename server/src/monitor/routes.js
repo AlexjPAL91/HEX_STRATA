@@ -14,6 +14,7 @@ import { COLLECTORS, ENGINES, METRICS, poll, probe, settings, fmt, fmtDur } from
 import { CHANNELS } from './channels.js';
 import { config } from '../config.js';
 import insightRoutes, { bandsFor } from './insights-routes.js';
+import { scopeFor, assertTarget, allowedTargets, inScope, teamFilter } from './spaces.js';
 
 const role = async (req) => (req.user.is_admin ? 'dba' : (await accessFor(req.user)).hex || null);
 const need = (roles, msg) => async (req) => {
@@ -33,7 +34,7 @@ const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
   hasPassword: !!t.secret, interval: t.interval_sec, enabled: t.enabled, state: t.state, lastPoll: t.last_poll, lastOk: t.last_ok, lastError: t.last_error, took: t.took_ms,
-  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null, extra: t.options?.extra || {}, region: t.options?.region || null, tier: t.options?.tier || null });
+  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null, extra: t.options?.extra || {}, region: t.options?.region || null, tier: t.options?.tier || null, dependsOn: t.depends_on || [], tags: t.tags || [] });
 
 /** Latest reading of each metric for some targets: { [targetId]: { metric: value } } */
 async function latest(ids) {
@@ -89,7 +90,7 @@ async function incidentRows(where, params, limit = 200) {
 const shapeIncident = (i) => ({ id: i.id, title: i.title, target: { id: i.target_id, name: i.target, engine: i.engine }, metric: i.metric, metricName: METRICS[i.metric]?.name || i.metric,
   severity: i.severity, status: i.status, value: i.value, valueText: fmt(i.metric, i.value), peak: i.peak, peakText: fmt(i.metric, i.peak), threshold: i.threshold,
   rule: i.rule_id ? { id: i.rule_id, op: i.op, threshold: i.threshold, text: i.kind === 'baseline' ? `${i.op === '<' ? 'below' : 'above'} normal${i.for_sec ? ` for ${fmtDur(i.for_sec)}` : ''}` : `${i.op} ${fmt(i.metric, i.threshold)}${i.for_sec ? ` for ${fmtDur(i.for_sec)}` : ''}`, note: i.rule_note } : null,
-  openedAt: i.opened_at, lastSeen: i.last_seen, maint: i.maint_id ? { id: i.maint_id, action: i.maint_action } : null, ack: i.ack_at ? { at: i.ack_at, by: i.ack_name } : null, assigned: i.assigned_to ? { id: i.assigned_to, name: i.assigned_name } : null,
+  openedAt: i.opened_at, lastSeen: i.last_seen, held: i.held_reason ? { by: i.held_by, reason: i.held_reason } : null, maint: i.maint_id ? { id: i.maint_id, action: i.maint_action } : null, ack: i.ack_at ? { at: i.ack_at, by: i.ack_name } : null, assigned: i.assigned_to ? { id: i.assigned_to, name: i.assigned_name } : null,
   resolved: i.resolved_at ? { at: i.resolved_at, by: i.resolved_name || null, auto: !i.resolved_by } : null,
   problemId: i.problem_id || null, kind: i.kind || 'threshold', normal: i.normal || null, normalText: i.normal ? `${fmt(i.metric, i.normal.lo)} to ${fmt(i.metric, i.normal.hi)}` : null, evidence: i.evidence || null });
 
@@ -122,12 +123,15 @@ const ruleBody = z.object({
   engine: z.string().max(40).nullable().optional(),
   enabled: z.boolean().default(true),
   note: z.string().max(500).default(''),
-  kind: z.enum(['threshold', 'baseline']).default('threshold'),
+  kind: z.enum(['threshold', 'baseline', 'logs']).default('threshold'),
   sensitivity: z.coerce.number().min(1).max(10).default(3),
-});
+  // log-count rules: the search and its window
+  options: z.object({ q: z.string().max(500).optional(), windowSec: z.coerce.number().int().min(60).max(86400).optional() }).default({}),
+  teamId: z.string().uuid().nullable().optional(),
+}).refine((b) => b.kind !== 'logs' || (b.metric === 'log_matches' && b.options.q), { message: 'A log rule needs a search, and counts matching lines.' });
 const shapeRule = (r) => ({ id: r.id, name: r.name, metric: r.metric, metricName: METRICS[r.metric]?.name || r.metric, op: r.op, threshold: r.threshold, thresholdText: fmt(r.metric, r.threshold),
   forSec: r.for_sec, severity: r.severity, targetId: r.target_id, target: r.target || null, engine: r.engine, enabled: r.enabled, note: r.note, live: r.live || 0,
-  kind: r.kind || 'threshold', sensitivity: r.sensitivity ?? 3 });
+  kind: r.kind || 'threshold', sensitivity: r.sensitivity ?? 3, options: r.options || {}, teamId: r.team_id || null });
 
 export default async function monitorRoutes(app) {
   app.get('/api/monitor/meta', { preHandler: member }, async (req) => {
@@ -137,8 +141,9 @@ export default async function monitorRoutes(app) {
       estate: await many('SELECT id, database, platform, where_ AS where FROM str_dbestate ORDER BY database'), sample: await sampleState() };
   });
 
-  app.get('/api/monitor/overview', { preHandler: member }, async () => {
-    const ts = await many('SELECT t.*, e.database AS estate_name, e.where_ AS estate_where, e.platform AS estate_platform FROM mon_targets t LEFT JOIN str_dbestate e ON e.id = t.estate_id ORDER BY t.name');
+  app.get('/api/monitor/overview', { preHandler: member }, async (req) => {
+    const scope = await scopeFor(req);
+    const ts = (await many('SELECT t.*, e.database AS estate_name, e.where_ AS estate_where, e.platform AS estate_platform FROM mon_targets t LEFT JOIN str_dbestate e ON e.id = t.estate_id ORDER BY t.name')).filter((t) => inScope(scope, t.id));
     const ids = ts.map((t) => t.id);
     const last = await latest(ids), live = await liveCounts();
     const spark = {};
@@ -149,15 +154,17 @@ export default async function monitorRoutes(app) {
       latest: Object.fromEntries(KEY.map((k) => [k, last[t.id]?.[k] ?? null])), spark: spark[t.id] || {} }));
     const tally = { monitored: targets.length, ok: 0, warning: 0, critical: 0, down: 0, paused: 0, unknown: 0 };
     for (const t of targets) tally[t.status]++;
-    const incidents = (await incidentRows("WHERE i.status <> 'resolved'", [], 50)).map(shapeIncident);
-    const recent = (await incidentRows("WHERE i.status = 'resolved' AND i.resolved_at > now() - interval '7 days'", [], 10)).map(shapeIncident);
-    return { at: new Date(), tally, targets, incidents, recent };
+    const sc = scope ? ' AND i.target_id = ANY($1)' : '', sp = scope ? [scope] : [];
+    const incidents = (await incidentRows(`WHERE i.status <> 'resolved'${sc}`, sp, 50)).map(shapeIncident);
+    const recent = (await incidentRows(`WHERE i.status = 'resolved' AND i.resolved_at > now() - interval '7 days'${sc}`, sp, 10)).map(shapeIncident);
+    return { at: new Date(), tally, targets, incidents, recent, space: req._hexSpace || null };
   });
 
   // ---- monitored databases
-  app.get('/api/monitor/targets', { preHandler: member }, async () => (await many('SELECT * FROM mon_targets ORDER BY name')).map(publicTarget));
+  app.get('/api/monitor/targets', { preHandler: member }, async (req) => { const scope = await allowedTargets(req.user); return (await many('SELECT * FROM mon_targets ORDER BY name')).filter((t) => inScope(scope, t.id)).map(publicTarget); });
 
   app.get('/api/monitor/targets/:id', { preHandler: member }, async (req) => {
+    await assertTarget(req, req.params.id);
     const t = await one('SELECT t.*, e.database AS estate_name, e.where_ AS estate_where, e.platform AS estate_platform, e.runs AS estate_runs, ag.name AS agent_name FROM mon_targets t LEFT JOIN str_dbestate e ON e.id = t.estate_id LEFT JOIN mon_agents ag ON ag.id = t.agent_id WHERE t.id = $1', [Number(req.params.id) || 0]);
     if (!t) throw notFound('There’s no monitored database with that number.');
     const live = await liveCounts();
@@ -172,6 +179,7 @@ export default async function monitorRoutes(app) {
   });
 
   app.get('/api/monitor/targets/:id/series', { preHandler: member }, async (req) => {
+    await assertTarget(req, req.params.id);
     const b = parse(z.object({ metrics: z.string().default(KEY.join(',')), range: z.enum(Object.keys(RANGES)).default('6h') }), req.query);
     const ms = b.metrics.split(',').map((x) => x.trim()).filter((x) => METRICS[x]);
     if (!ms.length) throw badRequest('Name at least one metric.');
@@ -179,6 +187,7 @@ export default async function monitorRoutes(app) {
   });
 
   app.get('/api/monitor/targets/:id/detail/:kind', { preHandler: member }, async (req) => {
+    await assertTarget(req, req.params.id);
     const kind = req.params.kind;
     if (!['sessions', 'locks', 'queries', 'replication', 'backups', 'engine'].includes(kind)) throw notFound();
     if (['sessions', 'locks', 'queries'].includes(kind)) await analyst(req);
@@ -237,15 +246,22 @@ export default async function monitorRoutes(app) {
   });
 
   // ---- alert rules
-  app.get('/api/monitor/rules', { preHandler: member }, async () => (await many(`SELECT r.*, t.name AS target,
+  app.get('/api/monitor/rules', { preHandler: member }, async (req) => {
+    const scope = await scopeFor(req);
+    const { space, restrictedTeams } = await teamFilter(req);
+    // in a team's space: everyone's rules plus that team's own; a restricted team sees no other team's rules
+    const teamOk = (r) => !r.team_id || (space ? r.team_id === space : restrictedTeams ? restrictedTeams.includes(r.team_id) : true);
+    return (await many(`SELECT r.*, t.name AS target,
       (SELECT count(*)::int FROM mon_incidents i WHERE i.rule_id = r.id AND i.status <> 'resolved') AS live
-    FROM mon_rules r LEFT JOIN mon_targets t ON t.id = r.target_id ORDER BY CASE r.severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, r.name`)).map(shapeRule));
+    FROM mon_rules r LEFT JOIN mon_targets t ON t.id = r.target_id ORDER BY CASE r.severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, r.name`)).filter((r) => teamOk(r) && (!r.target_id || inScope(scope, r.target_id))).map(shapeRule);
+  });
 
   const saveRule = async (req, id) => {
     const b = parse(ruleBody, req.body);
-    const v = [b.name, b.metric, b.op, b.threshold, b.forSec, b.severity, b.targetId || null, b.engine || null, b.enabled, b.note, b.kind, b.sensitivity];
-    const r = id ? await one(`UPDATE mon_rules SET name = $2, metric = $3, op = $4, threshold = $5, for_sec = $6, severity = $7, target_id = $8, engine = $9, enabled = $10, note = $11, kind = $12, sensitivity = $13 WHERE id = $1 RETURNING *`, [id, ...v])
-      : await one(`INSERT INTO mon_rules (name, metric, op, threshold, for_sec, severity, target_id, engine, enabled, note, kind, sensitivity, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`, [...v, req.user.id]);
+    const v = [b.name, b.metric, b.op, b.threshold, b.forSec, b.severity, b.targetId || null, b.engine || null, b.enabled, b.note, b.kind, b.sensitivity,
+      JSON.stringify(b.kind === 'logs' ? { q: b.options.q, windowSec: b.options.windowSec || 300 } : {}), b.teamId || null];
+    const r = id ? await one(`UPDATE mon_rules SET name = $2, metric = $3, op = $4, threshold = $5, for_sec = $6, severity = $7, target_id = $8, engine = $9, enabled = $10, note = $11, kind = $12, sensitivity = $13, options = options || $14::jsonb, team_id = $15 WHERE id = $1 RETURNING *`, [id, ...v])
+      : await one(`INSERT INTO mon_rules (name, metric, op, threshold, for_sec, severity, target_id, engine, enabled, note, kind, sensitivity, options, team_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`, [...v, req.user.id]);
     if (!r) throw notFound();
     await q('DELETE FROM mon_rule_state WHERE rule_id = $1', [r.id]); // start timing afresh under the new terms
     await logActivity(req, 'Hex', id ? 'Changed an alert rule' : 'Added an alert rule', r.name, { metric: r.metric, op: r.op, threshold: r.threshold });
@@ -267,6 +283,8 @@ export default async function monitorRoutes(app) {
     if (b.status === 'live') where.push("i.status <> 'resolved'");
     else if (b.status !== 'all') { p.push(b.status); where.push(`i.status = $${p.length}`); }
     if (b.target) { p.push(b.target); where.push(`i.target_id = $${p.length}`); }
+    const scope = await scopeFor(req);
+    if (scope) { p.push(scope); where.push(`i.target_id = ANY($${p.length})`); }
     if (b.day) { p.push(b.day, config.timezone); where.push(`to_char(i.opened_at AT TIME ZONE $${p.length}, 'YYYY-MM-DD') = $${p.length - 1}`); }
     const counts = await one(`SELECT count(*) FILTER (WHERE status = 'open')::int AS open, count(*) FILTER (WHERE status = 'acknowledged')::int AS acknowledged,
       count(*) FILTER (WHERE status = 'resolved')::int AS resolved, count(*)::int AS all FROM mon_incidents`);
@@ -277,6 +295,7 @@ export default async function monitorRoutes(app) {
     const id = Number(req.params.id) || 0;
     const [i] = await incidentRows('WHERE i.id = $1', [id], 1);
     if (!i) throw notFound('There’s no incident with that number.');
+    await assertTarget(req, i.target_id);
     const events = await many('SELECT e.at, e.kind, e.text, u.name AS who FROM mon_incident_events e LEFT JOIN users u ON u.id = e.user_id WHERE e.incident_id = $1 ORDER BY e.at, e.id', [id]);
     // the metric from an hour before it opened until an hour after it closed (or now)
     const from = new Date(new Date(i.opened_at).getTime() - 3600e3), to = i.resolved_at ? new Date(new Date(i.resolved_at).getTime() + 3600e3) : new Date();
@@ -337,6 +356,10 @@ export default async function monitorRoutes(app) {
   await (await import('./slo.js')).default(app, { member, analyst, dba });
   await (await import('./notify.js')).default(app, { member, analyst, dba });
   await (await import('./report.js')).default(app, { member, analyst, dba });
+  await (await import('./ops-routes.js')).default(app, { member, analyst, dba });
+  await (await import('./estate.js')).default(app, { member, analyst, dba });
+  await (await import('./govern.js')).default(app, { member, analyst, dba });
+  await (await import('./spaces.js')).default(app, { member, analyst, dba });
 
   // sample monitoring data: five pretend databases with a week of history, kept live by a simulator
   app.post('/api/monitor/sample', { preHandler: dba }, async (req, reply) => {

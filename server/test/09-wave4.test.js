@@ -20,7 +20,7 @@ after(async () => { await app.close(); await db.pool.end(); });
 
 test('dashboards: shared and private, owners and DBAs edit, anyone copies', async () => {
   const list = (await diego.call('GET', '/api/dashboards')).json;
-  assert.deepEqual(list.map((d) => d.name).sort(), ['NOC overview', 'Orders team'], 'Alex’s private watchlist isn’t shown to others');
+  assert.deepEqual(list.map((d) => d.name).sort(), ['GTP overview', 'NOC overview', 'Orders team'], 'Alex’s private watchlist isn’t shown to others');
   const noc = list.find((d) => d.name === 'NOC overview');
   assert.equal(noc.canEdit, false);
   assert.ok(noc.tiles.some((t) => t.type === 'fleet') && noc.tiles.some((t) => t.type === 'number' && t.config.metric === 'host_disk_pct'));
@@ -191,7 +191,7 @@ test('Dex digest and incident write-ups', async () => {
   assert.equal((await db.one('SELECT count(*)::int AS n FROM sessions')).n, sessions, 'the digest’s short session is gone');
   const d = (await diego.call('GET', `/api/dex/digests/${r.id}`)).json;
   assert.match(d.text, /^# Your Hex digest for /);
-  assert.match(d.text, /5 databases monitored/);
+  assert.match(d.text, /7 databases monitored/);
   assert.match(d.text, /security signal/, 'the unreviewed signals');
   assert.ok(!/FROM payments p JOIN/.test(d.text), 'a viewer’s digest has no query text');
   assert.equal((await priya.call('GET', `/api/dex/digests/${r.id}`)).status, 404);
@@ -225,7 +225,7 @@ test('Dex in Slack and Teams: signed requests only, linked to a Hex person, answ
   assert.match((await slack({ ...who, text: `link ${code}` })).json().text, /Linked to Diego Alvarez/);
   assert.match((await slack({ ...who, text: `link ${code}` })).json().text, /isn’t valid/, 'codes work once');
   const a = (await slack({ ...who, text: 'how is everything?' })).json();
-  assert.match(a.text, /\*5 databases monitored:\*/); assert.match(a.text, /<http[^|]+\/hex\/monitor\|Live monitoring>/);
+  assert.match(a.text, /\*7 databases monitored:\*/); assert.match(a.text, /<http[^|]+\/hex\/monitor\|Live monitoring>/);
   assert.match((await slack({ ...who, text: 'which queries got slower?' })).json().text, /analysts and DBAs/, 'as Diego, a viewer');
   assert.deepEqual((await diego.call('GET', '/api/dex/chat/links')).json.map((l) => l.platform), ['slack']);
   // Teams

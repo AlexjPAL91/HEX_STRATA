@@ -25,7 +25,7 @@ test('only admins load sample monitoring; it loads in the background and reports
 test('five sample databases with a week of history, problems with causes, and no notifications', async () => {
   const ov = (await diego.call('GET', '/api/monitor/overview')).json;
   const names = ov.targets.map((t) => t.name).sort();
-  assert.deepEqual(names, ['Axis app (sample)', 'billing-pg', 'inventory-pg', 'orders-prod', 'orders-replica']);
+  assert.deepEqual(names, ['Axis app (sample)', 'billing-pg', 'gtp-prod', 'gtp-replica', 'inventory-pg', 'orders-prod', 'orders-replica']);
   assert.ok(ov.targets.every((t) => t.sample && t.state === 'up'));
   const op = ov.targets.find((t) => t.name === 'orders-prod');
   const s = (await diego.call('GET', `/api/monitor/targets/${op.id}/series?metrics=tps,db_load&range=7d`)).json;
@@ -53,7 +53,7 @@ test('query history flags the query that got slower; live checks keep the sample
   const before = (await db.one('SELECT last_poll FROM mon_targets WHERE id = $1', [bp.id])).last_poll;
   await db.q("UPDATE mon_targets SET last_poll = now() - interval '5 minutes' WHERE mode = 'sample'");
   const { tick } = await import('../src/monitor/index.js');
-  assert.match(await tick(), /Checked 5 databases/);
+  assert.match(await tick(), /Checked 7 databases/);
   assert.ok((await db.one('SELECT last_poll FROM mon_targets WHERE id = $1', [bp.id])).last_poll > before);
 });
 
@@ -89,7 +89,7 @@ test('wave 1 visuals: fleet heatmap, response-time spread, capacity forecast, in
 
 test('sample agents: what each does, host readings, and the database logs they read', async () => {
   const A = (await diego.call('GET', '/api/monitor/agents')).json.items;
-  assert.deepEqual(A.map((a) => a.name), ['orders-db01', 'orders-db02', 'plant-historian', 'warehouse-01']);
+  assert.deepEqual(A.map((a) => a.name), ['gtp-dc1', 'orders-db01', 'orders-db02', 'plant-historian', 'treasury-office', 'warehouse-01']);
   const byName = Object.fromEntries(A.map((a) => [a.name, a]));
   assert.equal(byName['orders-db01'].status, 'online'); assert.equal(byName['plant-historian'].status, 'offline');
   assert.equal(byName['warehouse-01'].outdated, true, 'an older agent version is flagged');
@@ -120,7 +120,7 @@ test('sample agents: what each does, host readings, and the database logs they r
 
 test('removing the samples takes away everything they added', async () => {
   const r = (await alex.call('DELETE', '/api/monitor/sample')).json;
-  assert.equal(r.removed, 5);
+  assert.equal(r.removed, 7);
   assert.equal((await db.one("SELECT count(*)::int AS n FROM mon_targets")).n, 0);
   assert.equal(await db.one("SELECT 1 FROM str_dbestate WHERE database = 'orders-prod'"), null);
   assert.equal(await db.one("SELECT 1 FROM str_dbpipes WHERE pipeline = 'orders-prod → PAL_DW'"), null);

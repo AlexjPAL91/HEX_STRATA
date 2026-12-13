@@ -124,9 +124,9 @@ export async function loadWave4(targets, now, made, log = () => {}) {
     const [name] = key.split(':');
     await q('UPDATE mon_queries SET plan = $3, plan_at = now() - interval \'1 hour\', plan_shape = $4 WHERE target_id = $1 AND queryid = $2', [tid(name).id, key, JSON.stringify(plan), planShape(plan)]);
   }
-  await q(`INSERT INTO mon_plan_changes (target_id, queryid, at, old_plan, new_plan, old_shape, new_shape, before_ms, after_ms) VALUES ($1, 'billing-pg:bp-2', now() - interval '20 hours', $2, $3, $4, $5, 4.1, 11.1)`,
+  await q(`INSERT INTO mon_plan_changes (target_id, queryid, at, old_plan, new_plan, old_shape, new_shape, before_ms, after_ms) VALUES ($1, 'billing-pg:bp-2', now() - interval '23 hours', $2, $3, $4, $5, 4.1, 11.1)`,
     [tid('billing-pg').id, JSON.stringify(PLANS['billing-pg:bp-2:old']), JSON.stringify(PLANS['billing-pg:bp-2']), planShape(PLANS['billing-pg:bp-2:old']), planShape(PLANS['billing-pg:bp-2'])]);
-  await q("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, now() - interval '20 hours', 'config', 'Query plan changed and is 2.7× slower', 'Query billing-pg:bp-2', 'sample')", [tid('billing-pg').id]);
+  await q("INSERT INTO mon_events (target_id, at, kind, title, detail, source) VALUES ($1, now() - interval '23 hours', 'config', 'Query plan changed and is 2.7× slower', 'Query billing-pg:bp-2', 'sample')", [tid('billing-pg').id]);
 
   // owner groups and their routes
   const users = Object.fromEntries((await many('SELECT id, split_part(name, \' \', 1) AS first FROM users')).map((u) => [u.first, u.id]));

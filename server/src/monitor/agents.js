@@ -11,7 +11,7 @@ import { record, evaluate, METRICS } from './index.js';
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const newToken = () => 'hexa_' + crypto.randomBytes(24).toString('base64url');
-export const AGENT_VERSION = '1.0.0';
+export const AGENT_VERSION = '1.1.0';
 const LEVELS = ['PANIC', 'FATAL', 'ERROR', 'WARNING', 'SLOW', 'LOG'];
 
 /** Online if heard from within three intervals (at least 3 minutes). */
@@ -70,13 +70,15 @@ export async function agentApi(app) {
 
   app.post('/api/agent/hello', pre, async (req) => {
     const b = parse(z.object({ version: z.string().max(40), hostname: z.string().max(200).default(''), os: z.string().max(200).default(''), startedAt: z.coerce.date().optional(),
-      interval: z.coerce.number().int().min(15).max(3600).default(60), databases: z.array(z.object({ target: z.string().max(200), engine: z.string().max(40).default('postgres') })).max(200).default([]),
+      interval: z.coerce.number().int().min(15).max(3600).default(60), databases: z.array(z.object({ target: z.string().max(200), engine: z.string().max(40).default('postgres'), synthetic: z.boolean().default(false) })).max(200).default([]),
       logs: z.array(z.object({ target: z.string().max(200), path: z.string().max(1000), format: z.string().max(20).default('stderr') })).max(200).default([]), host: z.boolean().default(true) }), req.body);
     const a = req.agent;
     // match the databases in its config to monitored databases set to "through an agent": this agent's, or unclaimed ones by name
     const targets = [];
     const unknown = [];
     for (const d of b.databases) {
+      // a database it only runs synthetic checks against, from this site: it must exist in Hex, but another agent (or Hex) checks it
+      if (d.synthetic) { if (!(await one('SELECT 1 FROM mon_targets WHERE name = $1', [d.target]))) unknown.push(d.target); continue; }
       let t = await one("SELECT * FROM mon_targets WHERE name = $1 AND mode = 'agent' AND (agent_id = $2 OR agent_id IS NULL)", [d.target, a.id]);
       if (!t) { unknown.push(d.target); continue; }
       if (!t.agent_id) { await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [t.id, a.id]); await activity(a.id, 'config', `Took on ${t.name}`, t.id); }
@@ -139,7 +141,45 @@ export async function agentApi(app) {
     await (await import('./governance.js')).fromLogs(t, b.lines).catch(() => {});
     await bump(req.agent.id, 'logLines', b.lines.length);
     if (errors >= 25) await activity(req.agent.id, 'logs', `${errors} errors in ${t.name}’s log in one batch`, t.id);
+    const fresh = await (await import('./search.js')).learnPatterns(t.id, b.lines).catch(() => []);
+    if (fresh.length) await activity(req.agent.id, 'logs', `${fresh.length} new kind${fresh.length === 1 ? '' : 's'} of error in ${t.name}’s log`, t.id);
     return { ok: true, stored: b.lines.length };
+  });
+
+  // synthetic checks this agent runs from its site, for databases in its own config (matched by name)
+  app.post('/api/agent/synthetics', pre, async (req) => {
+    const rows = await many(`SELECT s.id, s.name, s.sql, s.expect, s.every_sec, t.name AS target, t.engine,
+        (SELECT max(at) FROM mon_synthetic_runs r WHERE r.check_id = s.id AND r.site = $1) AS last
+      FROM mon_synthetics s JOIN mon_targets t ON t.id = s.target_id WHERE s.enabled AND t.enabled AND $1 = ANY(s.sites)`, [`agent:${req.agent.id}`]);
+    return { checks: rows.filter((r) => !r.last || Date.now() - new Date(r.last) >= (r.every_sec - 5) * 1000).map((r) => ({ id: r.id, name: r.name, target: r.target, engine: r.engine, sql: r.sql, expect: r.expect })) };
+  });
+  app.post('/api/agent/synthetics/:id', pre, async (req) => {
+    const b = parse(z.object({ ok: z.boolean(), ms: z.number().min(0).nullable().optional(), value: z.string().max(200).nullable().optional(), error: z.string().max(900).nullable().optional() }), req.body);
+    const s = await one('SELECT * FROM mon_synthetics WHERE id = $1 AND $2 = ANY(sites)', [Number(req.params.id) || 0, `agent:${req.agent.id}`]);
+    if (!s) throw forbidden('That check isn’t assigned to this agent.');
+    const { recordRun } = await import('./estate.js');
+    await recordRun(s, `agent:${req.agent.id}`, b, new Date());
+    await bump(req.agent.id, 'synthetics');
+    return { ok: true };
+  });
+
+  // network discovery scans assigned to this agent, run inside its network
+  app.post('/api/agent/discovery', pre, async (req) => {
+    const rows = await many("UPDATE mon_discovery_scans SET status = 'running', started_at = now() WHERE agent_id = $1 AND status = 'queued' AND kind = 'network' RETURNING id, name, cidrs, ports", [req.agent.id]);
+    for (const r of rows) await activity(req.agent.id, 'config', `Started the discovery scan “${r.name}”`);
+    return { scans: rows };
+  });
+  app.post('/api/agent/discovery/:id', pre, async (req) => {
+    const b = parse(z.object({ found: z.array(z.object({ host: z.string().max(200), port: z.coerce.number().int(), engine: z.string().max(40), version: z.string().max(200).default(''), detail: z.record(z.any()).default({}) })).max(5000).default([]),
+      error: z.string().max(900).nullable().optional() }), req.body);
+    const s = await one("SELECT * FROM mon_discovery_scans WHERE id = $1 AND agent_id = $2", [Number(req.params.id) || 0, req.agent.id]);
+    if (!s) throw forbidden('That scan isn’t assigned to this agent.');
+    if (b.error) { await q("UPDATE mon_discovery_scans SET status = 'failed', finished_at = now(), error = $2 WHERE id = $1", [s.id, b.error]); return { ok: true }; }
+    const { saveFoundFor } = await import('./estate.js');
+    const n = await saveFoundFor(s, b.found.map((f) => ({ ...f, name: '', where_: `${s.name} (from agent ${req.agent.name})` })));
+    await q("UPDATE mon_discovery_scans SET status = 'done', finished_at = now(), found = $2 WHERE id = $1", [s.id, n]);
+    await activity(req.agent.id, 'config', `Finished the discovery scan “${s.name}”: ${n} found`);
+    return { ok: true, found: n };
   });
 }
 
