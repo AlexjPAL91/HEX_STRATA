@@ -201,5 +201,65 @@ export const TOOLS = [
       return { data, text: lines.join('\n'), links: [dbLink(f.t, 'logs')] };
     },
   },
+  {
+    name: 'security_signals',
+    description: 'Security signals: new superusers, privilege changes, bursts of failed sign-ins, first connections from new addresses, and weak settings; plus each database’s posture checks.',
+    input_schema: { type: 'object', properties: { database: { type: 'string' }, days: { type: 'number', description: 'How far back (default 7)' } } },
+    async run(get, { database, days = 7 } = {}) {
+      let t = null;
+      if (database) { const f = await findDatabase(get, database); if (f.error) return { error: f.error }; t = f.t; }
+      const r = await get(`/api/monitor/security?days=${Math.min(400, Math.max(1, Number(days) || 7))}${t ? `&target=${t.id}` : ''}`);
+      if (!r.ok) return { error: r.json?.error };
+      const S = r.json, open = S.items.filter((x) => !x.reviewed);
+      const failing = S.posture.flatMap((p) => p.checks.filter((c) => c.ok === false).map((c) => ({ database: p.name, check: c.name, severity: c.severity })));
+      const data = { items: S.items.slice(0, 20).map((x) => ({ at: x.at, database: x.target.name, severity: x.severity, title: x.title, detail: x.detail, reviewed: !!x.reviewed })), failing };
+      const lines = [open.length ? `**${plural(open.length, 'security signal', 'security signals')} to review** in the last ${plural(days, 'day', 'days')}${t ? ` on ${t.name}` : ''}${S.counts.critical ? `, ${S.counts.critical} critical` : ''}:` : `No unreviewed security signals in the last ${plural(days, 'day', 'days')}${t ? ` on ${t.name}` : ''}.`];
+      for (const x of open.slice(0, 5)) lines.push(`- ${x.severity === 'critical' ? '**Critical:** ' : ''}${x.title} (${ago(x.at)})${x.detail ? `. ${x.detail}` : ''}`);
+      if (failing.length) lines.push(`Posture: ${failing.slice(0, 4).map((f) => `${f.database} — ${f.check.toLowerCase()} fails`).join('; ')}${failing.length > 4 ? `; ${failing.length - 4} more` : ''}.`);
+      return { data, text: lines.join('\n'), links: [{ label: 'Security signals', to: '/hex/security' }] };
+    },
+  },
+  {
+    name: 'config_drift',
+    description: 'Config drift: settings that differ between databases of the same role (primaries, replicas), with each database’s value.',
+    input_schema: { type: 'object', properties: {} },
+    async run(get) {
+      const r = await get('/api/monitor/drift');
+      if (!r.ok) return { error: r.json?.error };
+      const D = r.json, names = Object.fromEntries(D.databases.map((d) => [d.id, d.name]));
+      const odd = D.settings.filter((x) => x.odd.length);
+      const data = odd.map((x) => ({ setting: x.name, values: Object.fromEntries(Object.entries(x.values).map(([id, v]) => [names[id], v])), oddOnesOut: x.odd.map((id) => names[id]) }));
+      if (!D.databases.length) return { data, text: 'Hex hasn’t read any database’s settings yet (it reads them every 10 minutes).' };
+      const lines = [odd.length ? `**${plural(odd.length, 'setting differs', 'settings differ')}** between databases of the same role:` : `All ${D.databases.length} databases agree on the ${D.settings.length} settings Hex compares.`];
+      const roleOf = Object.fromEntries(D.databases.map((d) => [d.id, d.role]));
+      for (const x of odd.slice(0, 6)) {
+        const usual = x.usual?.[roleOf[x.odd[0]]];
+        lines.push(`- **${x.name}**: ${x.odd.map((id) => `${names[id]} has ${x.values[id]}`).join(', ')}${usual !== undefined ? `; most ${roleOf[x.odd[0]] === 'replica' ? 'replicas' : 'primaries'} have ${usual}` : '; no two agree'}`);
+      }
+      return { data, text: lines.join('\n'), links: [{ label: 'Config drift', to: '/hex/drift' }] };
+    },
+  },
+  {
+    name: 'tuning_advice',
+    description: 'Tuning for one database: indexes to add (from query plans), unused and duplicate indexes, tables needing vacuum, recent plan changes, and deadlocks. Needs the analyst or DBA role.',
+    input_schema: { type: 'object', properties: { database: { type: 'string' } }, required: ['database'] },
+    async run(get, { database }) {
+      const f = await findDatabase(get, database); if (f.error) return { error: f.error };
+      const [ix, vac, pl, dl] = await Promise.all(['indexes', 'vacuum', 'plans', 'deadlocks'].map((k) => get(`/api/monitor/targets/${f.t.id}/tuning/${k}`)));
+      if (ix.status === 403) return { error: ix.json?.error || 'Tuning details are for Hex analysts and DBAs.' };
+      const I = ix.json || {}, V = vac.json || {}, P = pl.json || {}, D = dl.json || {};
+      const data = { missing: (I.missing || []).map((m) => ({ sql: m.sql, why: m.why })), unused: (I.unused || []).map((u) => ({ index: u.name, size: u.size, sql: u.sql })), duplicate: (I.duplicate || []).map((d) => ({ index: d.name, coveredBy: d.coveredBy })),
+        vacuum: (V.items || []).filter((t) => t.flags.length).slice(0, 8).map((t) => ({ table: t.name, flags: t.flags.map((x) => x.text) })), planChanges: (P.items || []).slice(0, 5).map((c) => ({ at: c.at, query: (c.query || '').slice(0, 200), slower: c.slower, advice: c.advice?.advice })),
+        deadlocks24h: (D.items || []).filter((x) => Date.now() - new Date(x.at) < 86400e3).length };
+      const lines = [`**Tuning ${f.t.name}:**`];
+      for (const m of (I.missing || []).slice(0, 2)) lines.push(`- Add an index: \`${m.sql}\` — ${m.why}`);
+      for (const c of (P.items || []).filter((c) => c.slower > 1.5).slice(0, 2)) lines.push(`- A plan changed ${ago(c.at)} and the query is ${c.slower.toFixed(1)}× slower: \`${(c.query || '').slice(0, 90)}…\`${c.advice?.advice?.[0] ? ` ${c.advice.advice[0]}` : ''}`);
+      if ((I.unused || []).length) lines.push(`- ${plural(I.unused.length, 'index isn’t', 'indexes aren’t')} used (${gb(I.totals.unusedBytes)} in all): ${I.unused.slice(0, 3).map((u) => u.name).join(', ')}.`);
+      for (const t of (V.items || []).filter((t) => t.flags.length).slice(0, 2)) lines.push(`- **${t.name}**: ${t.flags.map((x) => x.text).join(', ')}.`);
+      if (data.deadlocks24h) lines.push(`- ${plural(data.deadlocks24h, 'deadlock', 'deadlocks')} in the last 24 hours.`);
+      if (lines.length === 1) lines.push('Nothing stands out: no missing or unused indexes, tables are vacuumed, and no plans changed.');
+      return { data, text: lines.join('\n'), links: [{ label: `${f.t.name} tuning`, to: `/hex/tuning?db=${f.t.id}` }] };
+    },
+  },
 ];
 export const TOOL = Object.fromEntries(TOOLS.map((t) => [t.name, t]));

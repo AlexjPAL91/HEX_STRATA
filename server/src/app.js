@@ -20,6 +20,7 @@ import importRoutes from './importer/index.js';
 import { MODULES } from './modules/registry.js';
 import { lookPublic } from './modules/strata/look.js';
 import { agentApi } from './monitor/agents.js';
+import chatRoutes from './dex/chat.js';
 
 /** Every route, for the API reference (docs/API.md is generated from this). */
 export const routeList = [];
@@ -50,6 +51,7 @@ export async function buildApp({ logger = { level: config.logLevel } } = {}) {
   await app.register(lookPublic);
   // Hex agents authenticate with their own token, not a person's session
   await app.register(agentApi);
+  await app.register(chatRoutes);
 
   // everything else under /api needs a signed-in person and the request header
   await app.register(async (api) => {

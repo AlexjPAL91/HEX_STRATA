@@ -61,6 +61,32 @@ async function sampleLoad(c, vnum, samples, spacingMs) {
 }
 
 const num = (v) => (v === null || v === undefined ? null : Number(v));
+
+// Settings compared across databases (config drift) and checked for security; read every 10 minutes with the rest below.
+export const SETTINGS = ['max_connections', 'shared_buffers', 'work_mem', 'maintenance_work_mem', 'effective_cache_size', 'random_page_cost', 'effective_io_concurrency',
+  'max_wal_size', 'checkpoint_timeout', 'wal_level', 'synchronous_commit', 'max_parallel_workers_per_gather', 'jit', 'autovacuum', 'autovacuum_vacuum_scale_factor',
+  'autovacuum_max_workers', 'statement_timeout', 'idle_in_transaction_session_timeout', 'lock_timeout', 'log_min_duration_statement', 'log_connections',
+  'log_lock_waits', 'track_io_timing', 'ssl', 'password_encryption', 'archive_mode', 'hot_standby_feedback', 'default_transaction_isolation', 'timezone'];
+const SLOW_EVERY_MS = 10 * 60e3;
+
+/** Settings, roles, tables and indexes: they change slowly, so they're read every 10 minutes, not every check. */
+async function slowSnapshots(c, rows) {
+  const settings = Object.fromEntries((await rows('SELECT name, current_setting(name) AS value FROM pg_settings WHERE name = ANY($1)', [SETTINGS])).map((r) => [r.name, r.value]));
+  const roles = await rows(`SELECT r.rolname AS name, r.rolsuper AS super, r.rolcreaterole AS createrole, r.rolcreatedb AS createdb, r.rolcanlogin AS login,
+      r.rolreplication AS replication, r.rolbypassrls AS bypassrls, r.rolvaliduntil AS valid_until,
+      coalesce((SELECT array_agg(b.rolname ORDER BY b.rolname) FROM pg_auth_members m JOIN pg_roles b ON b.oid = m.roleid WHERE m.member = r.oid), '{}') AS member_of
+    FROM pg_roles r WHERE r.rolname !~ '^pg_' ORDER BY r.rolname LIMIT 500`);
+  const tables = await rows(`SELECT t.schemaname AS schema, t.relname AS name, t.n_live_tup::bigint AS live, t.n_dead_tup::bigint AS dead, t.seq_scan::bigint AS seq_scan,
+      t.seq_tup_read::bigint AS seq_read, coalesce(t.idx_scan, 0)::bigint AS idx_scan, t.n_mod_since_analyze::bigint AS mod_since_analyze,
+      greatest(t.last_vacuum, t.last_autovacuum) AS vacuumed, greatest(t.last_analyze, t.last_autoanalyze) AS analyzed, t.autovacuum_count::bigint AS autovacuums,
+      pg_total_relation_size(t.relid)::bigint AS size, pg_relation_size(t.relid)::bigint AS heap, age(c.relfrozenxid)::bigint AS xid_age
+    FROM pg_stat_user_tables t JOIN pg_class c ON c.oid = t.relid ORDER BY pg_total_relation_size(t.relid) DESC LIMIT 200`);
+  const indexes = await rows(`SELECT s.schemaname AS schema, s.relname AS table, s.indexrelname AS name, s.idx_scan::bigint AS scans, pg_relation_size(s.indexrelid)::bigint AS size,
+      i.indisunique AS unique, i.indisprimary AS primary, pg_get_indexdef(s.indexrelid) AS def
+    FROM pg_stat_user_indexes s JOIN pg_index i ON i.indexrelid = s.indexrelid ORDER BY pg_relation_size(s.indexrelid) DESC LIMIT 400`);
+  const reset = (await rows('SELECT stats_reset FROM pg_stat_database WHERE datname = current_database()'))[0]?.stats_reset || null;
+  return { settings, roles, tables: { items: tables, statsReset: reset }, indexes: { items: indexes, statsReset: reset } };
+}
 const clip = (s, n = 2000) => (s && s.length > n ? s.slice(0, n) + '…' : s);
 
 /**
@@ -193,9 +219,16 @@ export async function collect(c, prev = null) {
       blocking: blocked.filter((b) => b.blocked_by.includes(s.pid)).length, root: !(s.blocked_by && s.blocked_by.length) })),
   };
 
+  // the slow-changing parts, every 10 minutes (a failure here never fails the check)
+  const slowDue = !prev?.slowAt || now - prev.slowAt >= SLOW_EVERY_MS;
+  const slow = slowDue ? await slowSnapshots(c, rows).catch(() => null) : null;
+  const clientAddrs = [...new Set(clients.map((s) => s.client).filter(Boolean))];
+
   return {
     metrics,
+    clientAddrs,
     snapshots: {
+      ...(slow || {}),
       info: { engine, version: info.version.split(' on ')[0], versionFull: info.version, started: info.started, role: info.replica ? 'replica' : 'primary', database: info.db,
         maxConnections: info.max_conns, sharedBuffers: info.shared_buffers, archiveMode: info.archive_mode, pgStatStatements: info.pgss, waits: byWait,
         serverSessions: sess.length, serverConnections: serverClients.length, backgroundProcesses: sess.filter((s) => s.backend_type !== 'client backend').length },
@@ -205,7 +238,7 @@ export async function collect(c, prev = null) {
       replication: { role: info.replica ? 'replica' : 'primary', standbys, slots, replica },
       backups: { archiveMode: info.archive_mode, archiver: { ...archiver, archived: num(archiver.archived), failed: num(archiver.failed) } },
     },
-    prev: { at: now, db, archiver: { failed: archiver.failed }, statements },
+    prev: { at: now, db, archiver: { failed: archiver.failed }, statements, slowAt: slow ? now : prev?.slowAt || null },
     ash,
     statementDeltas,
     sampleMs,

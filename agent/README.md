@@ -52,6 +52,7 @@ node src/index.js /etc/hex-agent.json
 ```
 
 - **`target`** is the database's name in Hex.
+- **`fixUrl`** (optional): a second login allowed to make changes, used only for fixes a DBA approved in Hex (cancel a query, vacuum, create an index…). Without it, approved fixes are left for someone to run by hand.
 - **`url`** is the connection string. Write `env:NAME` instead to read it from an environment variable.
 - **`diskPath`** is the disk to measure (default `/`, or `C:\` on Windows).
 - **`logs`** lists the log files to read. A path may end in a pattern such as `postgresql-*.log`, and the agent follows the newest matching file.

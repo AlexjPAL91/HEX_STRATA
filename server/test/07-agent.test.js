@@ -80,6 +80,21 @@ test('the agent says hello, checks its database, and sends host readings and log
   assert.ok(A.host?.cpus > 0);
 });
 
+test('the agent runs approved fixes with its fix login, and says when it has none', async () => {
+  const priya = await signIn(app, 'priya.raman@strata.example'), alex = await signIn(app, 'alex.jackson@strata.example');
+  const ask = async () => (await priya.call('POST', '/api/monitor/fixes', { targetId: tid, kind: 'analyze', params: { table: 'users' } })).json.id;
+  const f1 = await ask();
+  assert.equal((await alex.call('POST', `/api/monitor/fixes/${f1}/approve`)).json.status, 'approved', 'left for the agent');
+  assert.equal(await agent.runFixes(), 0);
+  assert.match((await db.one('SELECT status, result FROM mon_fixes WHERE id = $1', [f1])).result, /no fix login for plant-db/);
+  cfg.databases[0].fixUrl = process.env.DATABASE_URL;
+  const f2 = await ask();
+  await alex.call('POST', `/api/monitor/fixes/${f2}/approve`);
+  assert.equal(await agent.runFixes(), 1);
+  const r = await db.one('SELECT status, result FROM mon_fixes WHERE id = $1', [f2]);
+  assert.equal(r.status, 'done'); assert.match(r.result, /ANALYZE/);
+});
+
 test('a database the agent can’t reach is down; a rotated token locks the old one out', async () => {
   cfg.databases[0].url = 'postgres://hex_monitor:wrong@127.0.0.1:5999/nothing';
   await agent.checkDatabases();

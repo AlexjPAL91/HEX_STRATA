@@ -8,6 +8,9 @@ export const dexConfig = () => ({ key: process.env.ANTHROPIC_API_KEY || '', mode
 export const dexMode = () => (dexConfig().key ? 'claude' : 'builtin');
 
 const INTENTS = [
+  ['security_signals', /security|superuser|privilege|failed (sign|log)|sign-?ins? fail|suspicious|intrus/i],
+  ['config_drift', /drift|settings? (differ|compare)|configuration|config(?! change)/i],
+  ['tuning_advice', /\bindex(es)?\b|tun(e|ing)|vacuum|bloat|deadlock|plan (change|changed)|explain the plan|optimi[sz]/i],
   ['agents_status', /\bagents?\b/i],
   ['recent_logs', /\blogs?\b|error messages?|errors? in the log|fatal|password auth/i],
   ['top_queries', /slow(er|est)? quer|quer(y|ies)|regress|got slower|statements?/i],
@@ -16,7 +19,7 @@ const INTENTS = [
   ['open_problems', /problem|wrong|issue|broken|root cause|why\b|incident|alert|fire|trouble/i],
   ['estate_overview', /status|health|how('s| is| are)|overview|summary|everything|estate|fleet|all (the )?databases|anything/i],
 ];
-const HELP = 'I can tell you **how everything is doing**, **what’s wrong and why**, **which queries got slower**, **what changed** (deploys, restarts, incidents), **when storage runs out**, **what each Hex agent does**, and **what’s in a database’s log**. Name a database to focus on it.';
+const HELP = 'I can tell you **how everything is doing**, **what’s wrong and why**, **which queries got slower**, **what changed** (deploys, restarts, incidents), **when storage runs out**, **what each Hex agent does**, **what’s in a database’s log**, **how to tune a database** (indexes, vacuum, plan changes, deadlocks), **security signals** and **config drift**. Name a database to focus on it.';
 
 /** Built-in answer: pick tools from the words, run them, join their summaries. */
 export async function builtin(get, message, context = {}) {
@@ -32,6 +35,7 @@ export async function builtin(get, message, context = {}) {
   // a question about one database leads with that database
   if (db && (picks.includes('estate_overview') || /\b(how|is|status)\b/i.test(message)) && !picks.includes('database_summary')) picks = ['database_summary', ...picks.filter((p) => p !== 'estate_overview')];
   if (picks.includes('recent_logs') && !db) picks = picks.filter((p) => p !== 'recent_logs').concat(picks.length === 1 ? ['agents_status'] : []);
+  if (picks.includes('tuning_advice') && !db) return { text: 'Which database should I look at? For example “tune billing-pg” or “unused indexes on orders-prod”.', links: [{ label: 'Tuning', to: '/hex/tuning' }], tools: [] };
   picks = [...new Set(picks)].slice(0, 3);
   const parts = [], links = [], used = [];
   for (const name of picks) {

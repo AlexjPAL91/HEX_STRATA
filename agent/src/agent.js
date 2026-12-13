@@ -75,10 +75,31 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
     return n;
   }
 
-  /** One full round: databases, host, logs. */
+  /** Approved fixes for this agent's databases, run with the database's separate fix login (fixUrl), never the monitoring one. */
+  async function runFixes() {
+    const r = await call('/api/agent/fixes', {});
+    let n = 0;
+    for (const f of r.fixes || []) {
+      const d = (cfg.databases || []).find((x) => x.target === f.target);
+      if (!d?.fixUrl) { await call(`/api/agent/fixes/${f.id}`, { ok: false, result: `This agent has no fix login for ${f.target}. Add "fixUrl" to that database in hex-agent.json, or run it by hand.` }); continue; }
+      const client = new pg.Client({ connectionString: d.fixUrl, connectionTimeoutMillis: 10000, application_name: 'Hex fix' });
+      try {
+        await client.connect();
+        await client.query("SET statement_timeout = '30min'");
+        const res = await client.query(f.sql);
+        await call(`/api/agent/fixes/${f.id}`, { ok: true, result: `Done${res.command ? ` (${res.command})` : ''}.` });
+        n++;
+      } catch (e) { await call(`/api/agent/fixes/${f.id}`, { ok: false, result: String(e.message || e).slice(0, 900) }); }
+      finally { await client.end().catch(() => {}); }
+    }
+    return n;
+  }
+
+  /** One full round: databases, host, logs, approved fixes. */
   async function cycle() {
     if (!state.helloAt) await hello();
     await checkDatabases();
+    try { await runFixes(); } catch (e) { log(`couldn’t check for fixes: ${e.message}`); }
     try { await sendHost(); } catch (e) { log(`couldn’t send host readings: ${e.message}`); }
     try { await sendLogs(); } catch (e) { log(`couldn’t send log lines: ${e.message}`); }
   }
@@ -95,5 +116,5 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
   }
   const stop = () => { for (const t of state.timers) { clearTimeout(t); clearInterval(t); } state.timers = []; };
 
-  return { hello, checkDatabases, sendHost, sendLogs, cycle, start, stop, state };
+  return { hello, checkDatabases, sendHost, sendLogs, runFixes, cycle, start, stop, state };
 }

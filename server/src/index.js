@@ -9,6 +9,9 @@ import { snapshotStats } from './modules/strata/catalog.js';
 import { bootstrap } from './bootstrap.js';
 import { tick as monitorTick, cleanUp as monitorCleanUp } from './monitor/index.js';
 import { learnBaselines } from './monitor/insights.js';
+import { rollUp } from './monitor/rollups.js';
+import { watchPlans } from './monitor/tuning.js';
+import { digestsDue, writeupsDue } from './monitor/automate.js';
 
 const app = await buildApp();
 await migrate((m) => app.log.info(m));
@@ -25,6 +28,10 @@ if (config.schedulerEnabled) {
   await registerJob('Database monitoring', 'Checks each monitored database when its interval is up, and opens or closes incidents', 'Every 15 s', 15);
   await registerJob('Learning what is normal', 'Works out each monitored database’s normal range per metric and hour of the week, for anomaly alerts and chart bands', 'Hourly', 3600);
   await registerJob('Monitoring clean-up', 'Removes monitoring readings past the retention period', 'Daily', 86400);
+  await registerJob('Hourly roll-ups', 'Keeps each metric’s hourly average, low and high for long-range charts', 'Hourly', 3600);
+  await registerJob('Plan watch', 'Re-plans the busiest queries on each database and notes plans that changed', 'Hourly', 3600);
+  await registerJob('Dex daily digests', 'Sends each person who asked for one their morning digest', 'Hourly', 3600);
+  await registerJob('Dex incident write-ups', 'Drafts a write-up for each problem that has just been resolved', 'Hourly', 3600);
   let lastDay = null;
   const daily = async () => {
     const day = new Date().toISOString().slice(0, 10);
@@ -35,7 +42,14 @@ if (config.schedulerEnabled) {
     await runJob('Monitoring clean-up', monitorCleanUp);
   };
   let lastHour = null;
-  const hourly = async () => { const h = new Date().toISOString().slice(0, 13); if (h === lastHour) return; lastHour = h; await runJob('Learning what is normal', async () => `${await learnBaselines()} baselines updated`); };
+  const hourly = async () => {
+    const h = new Date().toISOString().slice(0, 13); if (h === lastHour) return; lastHour = h;
+    await runJob('Learning what is normal', async () => `${await learnBaselines()} baselines updated`);
+    await runJob('Hourly roll-ups', async () => `${(await rollUp()).rows} hourly rows`);
+    await runJob('Plan watch', async () => `${await watchPlans((m) => app.log.warn(m))} plans changed`);
+    await runJob('Dex daily digests', async () => `${await digestsDue(app)} digests sent`);
+    await runJob('Dex incident write-ups', async () => `${await writeupsDue()} write-ups drafted`);
+  };
   const beat = async () => {
     await runJob('Report scheduler', async () => { const r = await tick(app.log); return Array.isArray(r) ? r.length : r; });
     await runJob('Automation date checks', tickAutomations);

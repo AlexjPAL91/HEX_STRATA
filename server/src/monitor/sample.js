@@ -9,6 +9,7 @@
 // Sample targets have mode 'sample': the scheduler "checks" them by simulating, and they send no notifications.
 import { one, many, q } from '../db.js';
 import { WAIT_CLASSES } from './collectors/postgres.js';
+import { sampleSlow } from './sample-wave4.js';
 
 const GB = 1024 ** 3, MB = 1024 ** 2;
 const Q = (id, query, app, cpm, ms, rows, extra = {}) => ({ id, query, app, cpm, ms, rows, ...extra });
@@ -139,12 +140,18 @@ export function simulate(name, p, t, stepSec = 60) {
   }).filter(Boolean);
   const topItems = [...deltas].sort((a, b) => b.ms - a.ms).slice(0, 6);
   const ashTop = [];
-  if (storm) ashTop.push({ qid: null, query: p.queries.find((x) => x.id === 'op-3').query, user: 'orders_app', app: 'orders-api', wait: 'Lock', event: 'Lock: transactionid', aas: blocked });
-  if (scan) ashTop.push({ qid: null, query: p.queries.find((x) => x.scan).query, user: 'billing_app', app: 'billing-service', wait: 'IO', event: 'IO: DataFileRead', aas: 3.5 + ev.k * 0.2 });
+  if (storm) ashTop.push({ qid: `${name}:op-3`, query: p.queries.find((x) => x.id === 'op-3').query, user: 'orders_app', app: 'orders-api', wait: 'Lock', event: 'Lock: transactionid', aas: blocked });
+  if (scan) ashTop.push({ qid: `${name}:${p.queries.find((x) => x.scan).id}`, query: p.queries.find((x) => x.scan).query, user: 'billing_app', app: 'billing-service', wait: 'IO', event: 'IO: DataFileRead', aas: 3.5 + ev.k * 0.2 });
+  // the payments lookup gets its own entries below, so the rotation leaves it out
+  const rot = topItems.filter((x) => !p.queries.find((y) => y.regress && x.id.endsWith(y.id)));
   for (const [w, share] of [['CPU', 0.55], ['IO', 0.22], ['Client', 0.12]]) {
-    const top = topItems[ashTop.length % Math.max(1, topItems.length)] || topItems[0];
-    if (top) ashTop.push({ qid: null, query: top.query, user: (p.queries.find((x) => top.id.endsWith(x.id))?.app || 'app').replace(/-.*/, '') + '_app', app: p.queries.find((x) => top.id.endsWith(x.id))?.app, wait: w, event: w === 'CPU' ? 'CPU' : `${w}: wait`, aas: loadBase * share });
+    const top = rot[ashTop.length % Math.max(1, rot.length)] || rot[0];
+    if (top) ashTop.push({ qid: top.id, query: top.query, user: (p.queries.find((x) => top.id.endsWith(x.id))?.app || 'app').replace(/-.*/, '') + '_app', app: p.queries.find((x) => top.id.endsWith(x.id))?.app, wait: w, event: w === 'CPU' ? 'CPU' : `${w}: wait`, aas: loadBase * share });
   }
+  // since the deploy, the payments lookup reads all of invoices: it waits on disk far more than it used to
+  const bp2 = p.queries.find((x) => x.regress);
+  if (bp2 && t > yesterday) ashTop.push({ qid: `${name}:${bp2.id}`, query: bp2.query, user: 'payments_app', app: bp2.app, wait: 'IO', event: 'IO: DataFileRead', aas: loadBase * 0.35 });
+  else if (bp2) ashTop.push({ qid: `${name}:${bp2.id}`, query: bp2.query, user: 'payments_app', app: bp2.app, wait: 'CPU', event: 'CPU', aas: loadBase * 0.12 });
   const daysAgo = (Date.now() - t) / 86400e3;
   const size = (p.sizeGB - p.growthGB * daysAgo) * GB;
   const replica = p.role === 'replica';
@@ -176,7 +183,9 @@ export function simulate(name, p, t, stepSec = 60) {
   return {
     took: Math.round(metrics.connections_pct > 0 ? 0 : 0),
     metrics,
+    clientAddrs: [...new Set(sessions.map((x) => x.client).filter(Boolean))],
     snapshots: {
+      ...sampleSlow(name),
       info: { engine: 'postgres', version, versionFull: `${version} (sample)`, started, role: replica ? 'replica' : 'primary', database: name, maxConnections: p.maxConn, sharedBuffers: replica ? '4GB' : '8GB',
         archiveMode: replica ? 'off' : 'on', pgStatStatements: true, waits: Object.fromEntries(Object.entries({ Lock: blocked, IO: scan ? 4 : 0 }).filter(([, v]) => v)), serverSessions: serverConnections + 8, backgroundProcesses: 8, serverConnections, sample: true },
       sessions: { items: sessions.slice(0, 300), total: connections },
@@ -209,14 +218,15 @@ function sampleLogs(name, p, t, stepSec, ev) {
       for (let i = times(4, 3); i-- > 0;) add(40 + i, 'ERROR', 'canceling statement due to lock timeout', { detail: 'STATEMENT: UPDATE orders SET status = $1, updated_at = now() WHERE id = $2', user: 'orders_app', app: 'orders-api' });
       add(60, 'SLOW', "UPDATE orders SET status = 'archived' WHERE created_at < $1 AND status = $2", { durationMs: (ev.k + 1) * 55000, user: 'inventory_sync', app: 'inventory-sync' });
       if (ev.k === 2) add(61, 'WARNING', 'checkpoints are occurring too frequently (24 seconds apart)', { detail: 'HINT: Consider increasing the configuration parameter "max_wal_size".' });
-      if (ev.k === 6) add(62, 'ERROR', 'deadlock detected', { detail: 'DETAIL: Process 4242 waits for ShareLock on transaction 99120331; blocked by process 4310.\nProcess 4310 waits for ShareLock on transaction 99120318; blocked by process 4242.\nSTATEMENT: UPDATE stock SET reserved = reserved + $1 WHERE sku = $2', user: 'inventory_sync', app: 'inventory-sync' });
+      if (ev.k === 6) add(62, 'ERROR', 'deadlock detected', { detail: 'DETAIL: Process 4242 waits for ShareLock on transaction 99120331; blocked by process 4310.\nProcess 4310 waits for ShareLock on transaction 99120318; blocked by process 4242.\nProcess 4242: UPDATE stock SET reserved = reserved + $1 WHERE sku = $2\nProcess 4310: UPDATE orders SET status = $1, updated_at = now() WHERE id = $2\nHINT: See server log for query details.\nSTATEMENT: UPDATE stock SET reserved = reserved + $1 WHERE sku = $2', user: 'inventory_sync', app: 'inventory-sync' });
     }
   } else if (name === 'orders-replica') {
     for (let i = times(0.03 * busy, 1); i-- > 0;) add(1 + i, 'SLOW', 'SELECT date_trunc($1, created_at), count(*), sum(total) FROM orders WHERE created_at > $2 GROUP BY 1', { durationMs: 1100 + 2000 * noise(t, seed + 10 + i), user: 'bi_reader', app: 'bi-dashboards' });
     if (ev?.kind === 'lag') for (let i = times(0.8, 2); i-- > 0;) add(30 + i, 'ERROR', 'canceling statement due to conflict with recovery', { detail: 'DETAIL: User query might have needed to see row versions that must be removed.\nSTATEMENT: SELECT * FROM order_lines WHERE order_id = ANY($1)', user: 'etl', app: 'reporting-etl' });
   } else if (name === 'inventory-pg') {
     // a scanner with an expired password retries every few minutes during the warehouse day
-    for (let i = times(0.25 * busy, 1); i-- > 0;) add(1 + i, 'FATAL', 'password authentication failed for user "scanner_ro"', { detail: 'DETAIL: Connection matched pg_hba.conf line 98: "host all all 10.0.9.0/24 scram-sha-256"', user: 'scanner_ro', app: 'warehouse-scanner' });
+    const burst = new Date(t).getUTCHours() === 14 && new Date(t).getUTCMinutes() < 15 ? 2 : 0; // once a day, after the scanners' shift change
+    for (let i = times(0.25 * busy + burst, 1); i-- > 0;) add(1 + i, 'FATAL', 'password authentication failed for user "scanner_ro"', { detail: 'DETAIL: Connection matched pg_hba.conf line 98: "host all all 10.0.9.0/24 scram-sha-256"', user: 'scanner_ro', app: 'warehouse-scanner' });
     for (let i = times(0.01, 2); i-- > 0;) add(20 + i, 'LOG', 'temporary file: path "base/pgsql_tmp/pgsql_tmp4120.3", size 412385280', { user: 'inventory_sync', app: 'inventory-sync' });
   }
   return out;
@@ -297,7 +307,15 @@ export async function loadSamples(log = () => {}) {
         await q(`INSERT INTO mon_ash (target_id, at, samples, load, waits, top) SELECT $1, * FROM unnest($2::timestamptz[], $3::int[], $4::float8[], $5::jsonb[], $6::jsonb[]) ON CONFLICT DO NOTHING`,
           [t.id, c.map((a) => a[0]), c.map(() => 5), c.map((a) => a[1]), c.map((a) => JSON.stringify(a[2])), c.map((a) => JSON.stringify(a[3]))]);
       }
-      if (logs.length) { const { storeLogs } = await import('./agents.js'); for (let i = 0; i < logs.length; i += 2000) await storeLogs(t.id, logs.slice(i, i + 2000)); }
+      if (logs.length) {
+        const { storeLogs } = await import('./agents.js');
+        const { fromLogs } = await import('./governance.js');
+        for (let i = 0; i < logs.length; i += 2000) await storeLogs(t.id, logs.slice(i, i + 2000));
+        // deadlocks and failed sign-in bursts, hour by hour as they would have arrived
+        const byHour = new Map();
+        for (const l of logs) { const h = Math.floor(l.at.getTime() / 3600e3); if (!byHour.has(h)) byHour.set(h, []); byHour.get(h).push(l); }
+        for (const h of [...byHour.keys()].sort()) await fromLogs(t, byHour.get(h), { quiet: true });
+      }
       await q(`INSERT INTO mon_queries (target_id, queryid, query, first_seen, last_seen) SELECT $1, id, qt, now() - interval '7 days', now() FROM unnest($2::text[], $3::text[]) AS x(id, qt) ON CONFLICT DO NOTHING`,
         [t.id, [...texts.keys()], [...texts.values()]]);
       const qv = [...qs.values()];
@@ -329,6 +347,9 @@ export async function loadSamples(log = () => {}) {
     }
     // the current reading, with every snapshot, so the pages are complete straight away
     for (const [t, name, p] of targets) { const r = simulate(name, p, now, 60); await record(t, new Date(now), Math.round(r.responseMs), r, null, { quiet: true, live: true }); }
+    // dashboards, drift, security, tuning, fixes, routing, write-ups and 90 days of hourly history
+    for (const x of targets) x[0] = await one('SELECT * FROM mon_targets WHERE id = $1', [x[0].id]);
+    await (await import('./sample-wave4.js')).loadWave4(targets, now, made, log);
     await setState({ state: 'ready', at: new Date(), made });
     return { loaded: targets.length };
   } catch (e) {
@@ -376,6 +397,7 @@ export async function removeSamples() {
   if (st.made?.estate?.length) await q('DELETE FROM str_dbestate WHERE id = ANY($1)', [st.made.estate]);
   if (st.made?.pipes?.length) await q('DELETE FROM str_dbpipes WHERE id = ANY($1)', [st.made.pipes]).catch(() => {});
   await q("DELETE FROM mon_events WHERE source = 'sample'");
+  await (await import('./sample-wave4.js')).removeWave4(st.made);
   await q("DELETE FROM mon_problems WHERE NOT EXISTS (SELECT 1 FROM mon_targets t WHERE t.id = mon_problems.target_id)");
   await setState({ state: 'none', at: new Date() });
   return { removed: n };

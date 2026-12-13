@@ -114,11 +114,29 @@ export async function agentApi(app) {
     return { ok: true, targets: targets.length };
   });
 
+  // approved fixes for this agent's databases: it runs each with the fix connection in its own config, and reports back
+  app.post('/api/agent/fixes', pre, async (req) => {
+    const rows = await many(`SELECT f.id, f.target_id, t.name AS target, f.kind, f.sql FROM mon_fixes f JOIN mon_targets t ON t.id = f.target_id
+      WHERE f.status = 'approved' AND t.agent_id = $1 AND t.mode = 'agent' ORDER BY f.decided_at LIMIT 10`, [req.agent.id]);
+    for (const f of rows) await q("UPDATE mon_fixes SET status = 'running', result = 'The agent is running it…' WHERE id = $1 AND status = 'approved'", [f.id]);
+    return { fixes: rows.map((f) => ({ id: f.id, targetId: f.target_id, target: f.target, kind: f.kind, sql: f.sql })) };
+  });
+  app.post('/api/agent/fixes/:id', pre, async (req) => {
+    const b = parse(z.object({ ok: z.boolean(), result: z.string().max(2000).default('') }), req.body);
+    const f = await one(`UPDATE mon_fixes f SET status = $3, result = $4, ran_at = now() FROM mon_targets t WHERE f.id = $1 AND t.id = f.target_id AND t.agent_id = $2 AND f.status = 'running'
+      RETURNING f.id, f.target_id, f.incident_id, f.requested_by`, [Number(req.params.id) || 0, req.agent.id, b.ok ? 'done' : 'failed', b.result || (b.ok ? 'Done by the agent.' : 'Failed.')]);
+    if (!f) throw notFound('That fix isn’t waiting for this agent.');
+    await activity(req.agent.id, b.ok ? 'report' : 'error', `${b.ok ? 'Ran' : 'Couldn’t run'} fix #${f.id}${b.result ? `: ${b.result}` : ''}`, f.target_id);
+    if (f.requested_by) await q("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, 'Hex', 'info', $2, $3, '/hex/fixes')", [f.requested_by, b.ok ? 'Your fix ran' : 'Your fix failed', b.result.slice(0, 300)]);
+    return { ok: true };
+  });
+
   app.post('/api/agent/logs', pre, async (req) => {
     const b = parse(z.object({ targetId: z.coerce.number().int(), lines: z.array(z.object({ at: z.coerce.date().optional(), level: z.string().max(20), message: z.string().max(8000),
       detail: z.string().max(8000).optional(), user: z.string().max(200).optional(), app: z.string().max(200).optional(), durationMs: z.number().nullable().optional() })).max(2000) }), req.body);
     const t = await ownTarget(req, b.targetId);
     const errors = await storeLogs(t.id, b.lines);
+    await (await import('./governance.js')).fromLogs(t, b.lines).catch(() => {});
     await bump(req.agent.id, 'logLines', b.lines.length);
     if (errors >= 25) await activity(req.agent.id, 'logs', `${errors} errors in ${t.name}’s log in one batch`, t.id);
     return { ok: true, stored: b.lines.length };

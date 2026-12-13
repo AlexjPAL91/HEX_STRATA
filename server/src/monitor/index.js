@@ -47,7 +47,7 @@ export const METRICS = {
 
 export async function settings() {
   const r = await one("SELECT value FROM app_settings WHERE key = 'monitor'");
-  return { retentionDays: 14, ...(r?.value || {}) };
+  return { retentionDays: 14, rollupDays: 400, ...(r?.value || {}) };
 }
 
 const cmp = { '>': (a, b) => a > b, '>=': (a, b) => a >= b, '<': (a, b) => a < b, '<=': (a, b) => a <= b };
@@ -98,6 +98,9 @@ export async function poll(id) {
 /** Save one poll's results (from Hex itself or, later, from an agent) and evaluate the rules. */
 export async function record(t, at, took, res, error, opts = {}) {
   const metrics = error ? { up: 0 } : { ...res.metrics, response_ms: res.responseMs ?? Math.max(0, took - (res.sampleMs || 0)) };
+  // the settings and roles as they were, to spot what this check changed (drift and security)
+  const before = !error && (res.snapshots?.settings || res.snapshots?.roles)
+    ? Object.fromEntries((await many("SELECT kind, data FROM mon_snapshots WHERE target_id = $1 AND kind IN ('settings', 'roles')", [t.id])).map((r) => [r.kind, r.data])) : {};
   await tx(async (c) => {
     const keys = Object.keys(metrics).filter((k) => metrics[k] !== null && metrics[k] !== undefined && Number.isFinite(Number(metrics[k])));
     if (keys.length) await c.q(`INSERT INTO mon_points (target_id, metric, at, value) SELECT $1, m, $2, v FROM unnest($3::text[], $4::float8[]) AS x(m, v)
@@ -139,6 +142,11 @@ export async function record(t, at, took, res, error, opts = {}) {
     await c.q(`UPDATE mon_targets SET last_poll = $2, took_ms = $3, state = $4, last_error = $5, last_ok = CASE WHEN $5::text IS NULL THEN $2 ELSE last_ok END WHERE id = $1`,
       [t.id, at, took, error ? 'down' : 'up', error]);
   });
+  if (!error) {
+    const gov = await import('./governance.js');
+    await gov.afterRecord(t, at, res, before, opts).catch((e) => console.error('governance', e.message));
+    if (res.logs?.length) await gov.fromLogs(t, res.logs, opts).catch((e) => console.error('logs', e.message));
+  }
   await evaluate(t, metrics, at, error, res, opts);
 }
 
@@ -227,6 +235,9 @@ export async function cleanUp() {
   const a = await one(`WITH d AS (DELETE FROM mon_points WHERE at < now() - make_interval(days => $1) RETURNING 1) SELECT count(*)::int AS n FROM d`, [retentionDays]);
   await q('DELETE FROM mon_ash WHERE at < now() - make_interval(days => $1)', [retentionDays]);
   await q('DELETE FROM mon_logs WHERE at < now() - make_interval(days => $1)', [retentionDays]);
+  await q('DELETE FROM mon_security WHERE at < now() - interval \'400 days\'');
+  await q('DELETE FROM mon_deadlocks WHERE at < now() - interval \'90 days\'');
+  await q('DELETE FROM mon_plan_changes WHERE at < now() - interval \'180 days\'');
   await q("DELETE FROM mon_agent_activity WHERE at < now() - interval '30 days'");
   await q('DELETE FROM mon_query_stats WHERE bucket < now() - make_interval(days => $1)', [Math.max(retentionDays, 8)]);
   await q("DELETE FROM mon_problems WHERE status = 'resolved' AND resolved_at < now() - interval '365 days'");

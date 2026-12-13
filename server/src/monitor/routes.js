@@ -26,7 +26,9 @@ const member = need(null);
 const analyst = need(['analyst', 'dba'], 'Sessions, locks and query text are for Hex analysts and DBAs.');
 const dba = need(['dba'], 'This needs the DBA role in Hex.');
 
-const RANGES = { '1h': [3600, 60], '6h': [6 * 3600, 300], '24h': [86400, 900], '7d': [7 * 86400, 3600], '14d': [14 * 86400, 7200] };
+const RANGES = { '1h': [3600, 60], '6h': [6 * 3600, 300], '24h': [86400, 900], '7d': [7 * 86400, 3600], '14d': [14 * 86400, 7200], '30d': [30 * 86400, 6 * 3600], '90d': [90 * 86400, 12 * 3600], '1y': [365 * 86400, 3 * 86400] };
+// ranges longer than the raw readings are kept read the hourly roll-ups
+const LONG = new Set(['30d', '90d', '1y']);
 const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 'cache_hit_pct', 'db_size_bytes', 'replication_lag_sec', 'active_sessions', 'blocked_sessions', 'longest_query_sec'];
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
@@ -69,13 +71,13 @@ export async function estateStatus() {
 async function series(id, metrics, range) {
   const [span, step] = RANGES[range] || RANGES['6h'];
   const agg = (m) => (m === 'up' ? 'min' : /^(longest|idle_in_tx_sec|blocked|deadlocks|archive_failures)/.test(m) ? 'max' : 'avg');
-  const rows = await many(`SELECT metric, date_bin(make_interval(secs => $3), at, TIMESTAMPTZ '2000-01-01') AS t,
+  const rows = LONG.has(range) ? await (await import('./rollups.js')).hourlySeries(id, metrics, span, step) : await many(`SELECT metric, date_bin(make_interval(secs => $3), at, TIMESTAMPTZ '2000-01-01') AS t,
       CASE WHEN metric = 'up' THEN min(value) WHEN metric ~ '^(longest|idle_in_tx_sec|blocked|deadlocks|archive_failures)' THEN max(value) ELSE avg(value) END AS v
     FROM mon_points WHERE target_id = $1 AND metric = ANY($2) AND at > now() - make_interval(secs => $4) GROUP BY 1, 2 ORDER BY 2`, [id, metrics, step, span]);
   const out = Object.fromEntries(metrics.map((m) => [m, []]));
   for (const r of rows) out[r.metric].push([r.t, r.v]);
   const to = Date.now(), from = to - span * 1000;
-  return { range, step, from: new Date(from), to: new Date(to), agg: Object.fromEntries(metrics.map((m) => [m, agg(m)])), series: out, bands: await bandsFor(id, metrics, from, to, step) };
+  return { range, step, from: new Date(from), to: new Date(to), agg: Object.fromEntries(metrics.map((m) => [m, agg(m)])), series: out, rollup: LONG.has(range), bands: LONG.has(range) ? {} : await bandsFor(id, metrics, from, to, step) };
 }
 
 async function incidentRows(where, params, limit = 200) {
@@ -328,6 +330,7 @@ export default async function monitorRoutes(app) {
 
   await insightRoutes(app, { member, analyst, dba });
   await agentAdmin(app, { member, dba });
+  await (await import('./wave4-routes.js')).default(app, { member, analyst, dba });
 
   // sample monitoring data: five pretend databases with a week of history, kept live by a simulator
   app.post('/api/monitor/sample', { preHandler: dba }, async (req, reply) => {
@@ -348,7 +351,7 @@ export default async function monitorRoutes(app) {
 
   app.put('/api/monitor/settings', { preHandler: dba }, async (req) => {
     if (!req.user.is_admin) throw forbidden('Only admins can change how long Hex keeps its readings.');
-    const b = parse(z.object({ retentionDays: z.coerce.number().int().min(1).max(400) }), req.body);
+    const b = parse(z.object({ retentionDays: z.coerce.number().int().min(1).max(400), rollupDays: z.coerce.number().int().min(30).max(1100).optional() }), req.body);
     await q(`INSERT INTO app_settings (key, value, updated_by) VALUES ('monitor', $1, $2) ON CONFLICT (key) DO UPDATE SET value = app_settings.value || $1, updated_at = now(), updated_by = $2`, [JSON.stringify(b), req.user.id]);
     await logActivity(req, 'Hex', 'Changed how long monitoring readings are kept', `${b.retentionDays} days`);
     return settings();
