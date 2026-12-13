@@ -42,8 +42,12 @@ test('test connection, then add: checked straight away, password encrypted and n
   assert.equal(t.ok, true, t.error); assert.equal(t.role, 'primary'); assert.match(t.version, /PostgreSQL 1\d/);
   const bad = (await morgan.call('POST', '/api/monitor/test', { ...target(), port: 5999 })).json;
   assert.equal(bad.ok, false); assert.ok(bad.error);
-  const later = (await morgan.call('POST', '/api/monitor/test', { ...target(), engine: 'oracle' }));
-  assert.equal(later.status, 400); assert.match(later.json.error, /later release/);
+  // the wrong engine for the port: the driver gets no answer it understands, and Hex gives up rather than hang
+  process.env.HEX_CONNECT_TIMEOUT_MS = '1500';
+  const wrong = (await morgan.call('POST', '/api/monitor/test', { ...target(), engine: 'oracle' })).json;
+  assert.equal(wrong.ok, false); assert.ok(wrong.error);
+  delete process.env.HEX_CONNECT_TIMEOUT_MS;
+  assert.equal((await morgan.call('POST', '/api/monitor/test', { ...target(), engine: 'db2' })).status, 400, 'not an engine Hex knows');
 
   const r = await morgan.call('POST', '/api/monitor/targets', target());
   assert.equal(r.status, 200, JSON.stringify(r.json));

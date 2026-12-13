@@ -2,18 +2,27 @@
 import { one, many, q, tx } from '../db.js';
 import { open } from './secrets.js';
 import * as postgres from './collectors/postgres.js';
+import * as sqlserver from './collectors/sqlserver.js';
+import * as oracle from './collectors/oracle.js';
+import * as mysql from './collectors/mysql.js';
+import * as mongodb from './collectors/mongodb.js';
+import * as snowflake from './collectors/snowflake.js';
 import { announce } from './channels.js';
 import { baselinesOf, normalAt, evidenceFor, attachToProblem, touchProblem } from './insights.js';
 
-/** Collectors by engine. SQL Server, Oracle, MySQL, MongoDB and Snowflake come in later waves. */
-export const COLLECTORS = { postgres };
+/** Collectors by engine. Each exports connect(t, password) → { query?, end }, collect(c, prev, t) and setupSql(db). */
+export const COLLECTORS = { postgres, sqlserver, oracle, mysql, mongodb, snowflake };
+// how each engine's connection fields read in the form; extra: engine-specific settings kept in options.extra
 export const ENGINES = [
-  { id: 'postgres', name: 'PostgreSQL', ready: true, port: 5432 },
-  { id: 'sqlserver', name: 'SQL Server / Azure SQL', ready: false, port: 1433 },
-  { id: 'oracle', name: 'Oracle', ready: false, port: 1521 },
-  { id: 'mysql', name: 'MySQL / MariaDB', ready: false, port: 3306 },
-  { id: 'mongodb', name: 'MongoDB', ready: false, port: 27017 },
-  { id: 'snowflake', name: 'Snowflake', ready: false, port: 443 },
+  { id: 'postgres', name: 'PostgreSQL', ready: true, port: 5432, icon: 'postgres' },
+  { id: 'sqlserver', name: 'SQL Server / Azure SQL', ready: true, port: 1433, icon: 'sqlserver', labels: { dbname: 'Database' } },
+  { id: 'oracle', name: 'Oracle', ready: true, port: 1521, icon: 'oracle', labels: { dbname: 'Service name' } },
+  { id: 'mysql', name: 'MySQL / MariaDB', ready: true, port: 3306, icon: 'mysql' },
+  { id: 'mongodb', name: 'MongoDB', ready: true, port: 27017, icon: 'mongodb', labels: { host: 'Host (or hosts, comma-separated)' },
+    extra: [{ key: 'authSource', label: 'Auth database', placeholder: 'admin' }, { key: 'replicaSet', label: 'Replica set', placeholder: 'rs0' }] },
+  { id: 'snowflake', name: 'Snowflake', ready: true, port: 443, icon: 'snowflake', noPort: true, keyAuth: true,
+    labels: { host: 'Account identifier', dbname: 'Database', username: 'User', password: 'Private key (.p8)' },
+    extra: [{ key: 'warehouse', label: 'Warehouse', placeholder: 'hex_monitor_wh' }, { key: 'role', label: 'Role', placeholder: 'hex_monitor' }, { key: 'historyEveryMin', label: 'Read query history every (minutes)', placeholder: '15' }] },
 ];
 
 /** Every metric Hex knows, with how to show it. unit: ms, s, pct, bytes, n, rate */
@@ -43,6 +52,21 @@ export const METRICS = {
   replicas: { name: 'Replicas connected', unit: 'n', group: 'Backups and replication' },
   archive_age_sec: { name: 'Since last WAL archived', unit: 's', group: 'Backups and replication', about: 'Time since the last WAL file was archived, while archiving is on.' },
   archive_failures: { name: 'WAL archive failures', unit: 'n', group: 'Backups and replication', about: 'WAL files that failed to archive since the last check.' },
+  // other engines
+  queries_per_sec: { name: 'Queries per second', unit: 'rate', group: 'Throughput', about: 'Statements or operations per second (SQL Server: batch requests; MySQL: questions; MongoDB: operations).' },
+  page_life_sec: { name: 'Page life expectancy', unit: 's', group: 'Throughput', about: 'SQL Server: how long a page stays in the buffer pool. Falling sharply means memory pressure.' },
+  log_used_pct: { name: 'Transaction log used', unit: 'pct', group: 'Storage', about: 'SQL Server: how full the database’s transaction log is.' },
+  cpu_pct: { name: 'CPU used', unit: 'pct', group: 'Health', about: 'Azure SQL Database: CPU against the service tier’s limit.' },
+  tablespace_used_pct: { name: 'Fullest tablespace', unit: 'pct', group: 'Storage', about: 'Oracle: the fullest permanent tablespace, counting how far it can still autoextend.' },
+  cache_used_pct: { name: 'Cache used', unit: 'pct', group: 'Throughput', about: 'MongoDB: WiredTiger cache in use against its configured size.' },
+  slow_queries: { name: 'Slow queries', unit: 'n', group: 'Queries', about: 'MySQL: queries over long_query_time since the last check.' },
+  tmp_disk_tables_per_sec: { name: 'Temp tables on disk', unit: 'rate', group: 'Throughput', about: 'MySQL: internal temporary tables that spilled to disk.' },
+  queued_queries: { name: 'Queued queries', unit: 'n', group: 'Queries', about: 'Snowflake: queries waiting for a warehouse.' },
+  warehouses_running: { name: 'Warehouses running', unit: 'n', group: 'Health', about: 'Snowflake: warehouses started now (they use credits while running).' },
+  failed_queries: { name: 'Failed queries', unit: 'n', group: 'Queries', about: 'Snowflake: queries that failed since the last history read.' },
+  credits_per_hour: { name: 'Credits per hour', unit: 'n', group: 'Throughput', about: 'Snowflake: credits used by every warehouse in the last full hour.' },
+  backup_full_age_sec: { name: 'Since last full backup', unit: 's', group: 'Backups and replication', about: 'SQL Server (msdb) and Oracle (RMAN): time since the last good full or incremental backup.' },
+  backup_log_age_sec: { name: 'Since last log backup', unit: 's', group: 'Backups and replication', about: 'SQL Server log backups, or Oracle archived-log backups.' },
 };
 
 export async function settings() {
@@ -53,13 +77,23 @@ export async function settings() {
 const cmp = { '>': (a, b) => a > b, '>=': (a, b) => a >= b, '<': (a, b) => a < b, '<=': (a, b) => a <= b };
 
 /** Run the collector against a target once, with nothing saved. Used by "Test connection". */
+/** Connect, but give up after 20 seconds (HEX_CONNECT_TIMEOUT_MS): a server that speaks another protocol, or a firewall that drops packets, can leave a driver waiting forever. */
+export async function connectWithin(col, t, password, ms = Number(process.env.HEX_CONNECT_TIMEOUT_MS || 20000)) {
+  let timer;
+  const attempt = col.connect(t, password);
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`No answer from ${t.host || 'the database'} within ${Math.round(ms / 1000)} seconds. Check the host, port and engine, and that the firewall lets Hex through.`)), ms); });
+  try { return await Promise.race([attempt, late]); }
+  catch (e) { attempt.then((c) => c?.end?.().catch(() => {}), () => {}); throw e; } // if it connects after all, close it
+  finally { clearTimeout(timer); }
+}
+
 export async function probe(t, password) {
   const col = COLLECTORS[t.engine];
   if (!col) throw new Error(`Monitoring for ${t.engine} isn’t built yet.`);
   const t0 = Date.now();
-  const c = await col.connect(t, password);
+  const c = await connectWithin(col, t, password);
   try {
-    const r = await col.collect(c, null);
+    const r = await col.collect(c, null, t);
     return { ok: true, took: Date.now() - t0, version: r.snapshots.info.version, role: r.snapshots.info.role, topQueries: r.snapshots.queries.available, metrics: r.metrics };
   } finally { await c.end().catch(() => {}); }
 }
@@ -84,8 +118,8 @@ export async function poll(id) {
     let c = null;
     try {
       const prev = (await one("SELECT prev FROM mon_snapshots WHERE target_id = $1 AND kind = 'counters'", [id]))?.prev || null;
-      c = await col.connect(t, await open(t.secret));
-      res = await col.collect(c, prev);
+      c = await connectWithin(col, t, await open(t.secret));
+      res = await col.collect(c, prev, t);
     } catch (e) { error = String(e.message || e).slice(0, 500); }
     finally { if (c) await c.end().catch(() => {}); }
   }

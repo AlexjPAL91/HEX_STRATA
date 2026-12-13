@@ -1,5 +1,5 @@
 // Hex monitoring pages: live overview, one database's monitor, incidents, alert rules and monitored databases.
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api.js';
 import { Hero, Card, Stats, Tabs, Notice, Field, Loading, useLoad } from '../../components/ui.jsx';
@@ -157,6 +157,13 @@ const CHARTS = [
   ['db_size_bytes', 'Database size'], ['replication_lag_sec', 'Replication lag'], ['temp_bytes_per_sec', 'Temp files written'], ['xid_age_pct', 'Transaction ID age'],
   ['host_cpu_pct', 'Server CPU'], ['host_mem_pct', 'Server memory'], ['host_disk_pct', 'Server disk used'],
 ];
+// other engines: drawn only when the database reports them
+const ENGINE_CHARTS = [
+  ['queries_per_sec', 'Queries per second'], ['cpu_pct', 'CPU used'], ['page_life_sec', 'Page life expectancy'], ['log_used_pct', 'Transaction log used'],
+  ['tablespace_used_pct', 'Fullest tablespace'], ['cache_used_pct', 'Cache used'], ['slow_queries', 'Slow queries'], ['tmp_disk_tables_per_sec', 'Temp tables on disk'],
+  ['queued_queries', 'Queued queries'], ['warehouses_running', 'Warehouses running'], ['credits_per_hour', 'Credits per hour'], ['failed_queries', 'Failed queries'],
+];
+const PG_ONLY = new Set(['xid_age_pct', 'temp_bytes_per_sec', 'rows_written_per_sec']);
 
 export function MonitorDatabase() {
   const { rowId } = useParams();
@@ -246,7 +253,10 @@ function AtAGlance({ d }) {
         <Gauge label="Connections used" value={L.connections_pct ?? null} zones={[[0, conRule * 0.8, ok, 'Plenty free', 'ok'], [conRule * 0.8, conRule, warn, 'Getting full', 'warn'], [conRule, 100, bad, 'Nearly full', 'bad']]} />
         <Gauge label="Cache hits" min={50} value={L.cache_hit_pct ?? null} zones={[[0, 90, bad, 'Reading disk a lot', 'bad'], [90, 97, warn, 'Some disk reads', 'warn'], [97, 100, ok, 'Mostly memory', 'ok']]} />
         <Gauge label="Storage used" value={cap?.usedPct ?? null} zones={[[0, 75, ok, 'Room to grow', 'ok'], [75, 90, warn, 'Plan ahead', 'warn'], [90, 100, bad, 'Nearly full', 'bad']]} sub={cap && !cap.limit ? 'Set a storage limit in Settings' : null} />
-        <Gauge label="Transaction ID age" value={L.xid_age_pct ?? null} zones={[[0, 40, ok, 'Healthy', 'ok'], [40, 60, warn, 'Watch vacuum', 'warn'], [60, 100, bad, 'Wraparound risk', 'bad']]} />
+        {d.target.engine === 'postgres' && <Gauge label="Transaction ID age" value={L.xid_age_pct ?? null} zones={[[0, 40, ok, 'Healthy', 'ok'], [40, 60, warn, 'Watch vacuum', 'warn'], [60, 100, bad, 'Wraparound risk', 'bad']]} />}
+        {L.log_used_pct !== undefined && L.log_used_pct !== null && <Gauge label="Transaction log used" value={L.log_used_pct} zones={[[0, 70, ok, 'Room to spare', 'ok'], [70, 90, warn, 'Check log backups', 'warn'], [90, 100, bad, 'Nearly full', 'bad']]} />}
+        {L.tablespace_used_pct !== undefined && L.tablespace_used_pct !== null && <Gauge label="Fullest tablespace" value={L.tablespace_used_pct} zones={[[0, 80, ok, 'Room to grow', 'ok'], [80, 90, warn, 'Plan ahead', 'warn'], [90, 100, bad, 'Nearly full', 'bad']]} />}
+        {L.cache_used_pct !== undefined && L.cache_used_pct !== null && <Gauge label="Cache used" value={L.cache_used_pct} zones={[[0, 80, ok, 'Normal', 'ok'], [80, 95, warn, 'Evicting', 'warn'], [95, 100, bad, 'Under pressure', 'bad']]} />}
       </div>
     </Card>
   );
@@ -301,7 +311,10 @@ function Overview({ d, meta }) {
   const [range, setRange] = useState('1h');
   const [events, reloadEvents] = useLoad(() => api.get(`/api/monitor/events?target=${T.id}&from=${new Date(Date.now() - 15 * 86400e3).toISOString()}`), [T.id]);
   const [adding, setAdding] = useState(false);
-  const shown = CHARTS.filter(([m]) => (m !== 'replication_lag_sec' || L.replication_lag_sec !== undefined) && (!m.startsWith('host_') || L[m] !== undefined));
+  const pg = T.engine === 'postgres';
+  // PostgreSQL keeps its full set; other engines show what they actually report
+  const shown = pg ? CHARTS.filter(([m]) => (m !== 'replication_lag_sec' || L.replication_lag_sec !== undefined) && (!m.startsWith('host_') || L[m] !== undefined))
+    : [...CHARTS, ...ENGINE_CHARTS].filter(([m]) => !PG_ONLY.has(m) && L[m] !== undefined && L[m] !== null && meta.metrics[m]);
   const [s, reload] = useLoad(() => api.get(`/api/monitor/targets/${T.id}/series?range=${range}&metrics=${shown.map((c) => c[0]).join(',')}`), [T.id, range, shown.length]);
   useEvery(60, reload);
   // the strictest live rule for each metric, drawn as the alert line
@@ -313,8 +326,10 @@ function Overview({ d, meta }) {
       <Stats items={[
         { k: 'RESPONSE', v: fmtM(meta, 'response_ms', L.response_ms), s: 'to connect and run the checks' },
         { k: 'CONNECTIONS', v: L.connections === undefined ? '—' : `${L.server_connections ?? L.connections} of ${I?.maxConnections ?? '?'}`, s: `${L.connections ?? 0} to this database · ${fmtM(meta, 'active_sessions', L.active_sessions)} running a query` },
-        { k: 'TRANSACTIONS', v: fmtM(meta, 'tps', L.tps), s: `${fmtM(meta, 'rows_written_per_sec', L.rows_written_per_sec)} rows written` },
-        { k: 'CACHE HITS', v: fmtM(meta, 'cache_hit_pct', L.cache_hit_pct), s: 'reads served from memory' },
+        pg || L.queries_per_sec === undefined ? { k: 'TRANSACTIONS', v: fmtM(meta, 'tps', L.tps), s: pg ? `${fmtM(meta, 'rows_written_per_sec', L.rows_written_per_sec)} rows written` : 'committed per second' }
+          : { k: 'THROUGHPUT', v: fmtM(meta, 'queries_per_sec', L.queries_per_sec), s: L.tps !== undefined && L.tps !== null ? `${fmtM(meta, 'tps', L.tps)} transactions` : T.engine === 'snowflake' ? `${L.queued_queries ?? 0} queued now` : 'queries per second' },
+        T.engine === 'snowflake' ? { k: 'CREDITS', v: fmtM(meta, 'credits_per_hour', L.credits_per_hour), s: `in the last full hour · ${L.warehouses_running ?? 0} warehouses running` }
+          : { k: 'CACHE HITS', v: fmtM(meta, 'cache_hit_pct', L.cache_hit_pct), s: 'reads served from memory' },
         { k: 'SIZE', v: fmtM(meta, 'db_size_bytes', L.db_size_bytes), s: I ? `${I.role === 'replica' ? 'Replica' : 'Primary'} · ${I.version}` : '' },
       ]} />
       <div className="grid2">
@@ -327,13 +342,29 @@ function Overview({ d, meta }) {
           <div key={m} className="hx-panel"><div className="hx-panel-head"><strong>{name}</strong><span className="muted">{fmtM(meta, m, L[m])}</span></div>
             <LineChart points={s.series[m]} from={s.from} to={s.to} step={s.step} unit={meta.metrics[m].unit} threshold={thr[m] ?? null} band={s.bands?.[m] || null} events={events} label={name} max={m.endsWith('_pct') && m !== 'xid_age_pct' ? 100 : null} height={140} /></div>))}</div>}
       </Card>
+      {!pg && <EnginePanels id={T.id} />}
       {I && <Card title="Server">
-        <div className="strata-mini" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>{[['Version', I.version], ['Role', I.role === 'replica' ? 'Replica (read-only)' : 'Primary'], ['Running since', dateTime(I.started)],
-          ['Max connections', I.maxConnections], ['Shared buffers', I.sharedBuffers], ['WAL archiving', I.archiveMode], ['Top queries', I.pgStatStatements ? 'On (pg_stat_statements)' : 'Off'],
+        <div className="strata-mini" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>{[['Version', I.versionFull || I.version], ['Role', I.role === 'replica' ? 'Replica (read-only)' : 'Primary'], ['Running since', I.started ? dateTime(I.started) : '—'],
+          ...(pg ? [['Max connections', I.maxConnections], ['Shared buffers', I.sharedBuffers], ['WAL archiving', I.archiveMode], ['Top queries', I.pgStatStatements ? 'On (pg_stat_statements)' : 'Off']]
+            : [...(I.maxConnections ? [['Max connections', I.maxConnections]] : []), ...(I.edition ? [['Edition', I.edition]] : []), ['Top queries', I.pgStatStatements ? 'On' : 'Off: see the setup script']]),
           ['Waiting on', Object.keys(I.waits || {}).length ? Object.entries(I.waits).map(([k, v]) => `${k} ${v}`).join(', ') : 'Nothing']].map(([k, v]) => <div key={k}><span className="muted">{k}</span><strong style={{ wordBreak: 'break-word' }}>{v}</strong></div>)}</div>
       </Card>}
     </>
   );
+}
+
+/** Tables only this engine has: SQL Server files, Oracle tablespaces, Snowflake warehouses… */
+function EnginePanels({ id }) {
+  const [e] = useDetail(id, 'engine');
+  const panels = e?.data?.panels || [];
+  if (!panels.length) return null;
+  const cell = (u, v) => v === null || v === undefined || v === '' ? '—' : u === 'n' ? Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }) : u === 'pct' ? `${Number(v).toFixed(1)}%` : u ? fmtUnit(u, Number(v)) : String(v);
+  return panels.map((p) => (
+    <Card key={p.title} title={p.title} sub={p.sub} end={<Taken at={e.at} />}>
+      {p.rows.length ? <div className="table-wrap"><table className="data"><thead><tr>{p.columns.map((c, i) => <th key={c} className={p.units?.[i] ? 'num' : ''}>{c}</th>)}</tr></thead>
+        <tbody>{p.rows.map((r, j) => <tr key={j}>{r.map((v, i) => <td key={i} className={p.units?.[i] ? 'num' : ''}>{p.units?.[i] === 'pct' && Number(v) >= 90 ? <span className={`pill ${Number(v) >= 97 ? 'bad' : 'warn'}`}>{cell('pct', v)}</span> : cell(p.units?.[i], v)}</td>)}</tr>)}</tbody></table></div>
+        : <p className="muted" style={{ margin: 0 }}>Nothing to show.</p>}
+    </Card>));
 }
 
 function useDetail(id, kind) {
@@ -424,7 +455,7 @@ function Sessions({ id }) {
         <div className="table-wrap"><table className="data"><thead><tr><th>Holding the lock</th><th>User · app</th><th>State</th><th className="num">Transaction open</th><th className="num">Blocking</th><th>Its last query</th><th><span className="sr-only">Fix</span></th></tr></thead>
           <tbody>{L.blockers.map((b) => <tr key={b.pid}><td><strong className="mono">{b.pid}</strong>{b.root && <span className="pill bad" style={{ marginLeft: 6 }}>Head of the chain</span>}</td><td>{b.user}{b.app ? ` · ${b.app}` : ''}</td><td>{b.state}</td>
             <td className="num">{sec(b.xactSec)}</td><td className="num">{b.blocking}</td><td style={{ maxWidth: 420 }}><code className="hx-sql">{b.query}</code></td>
-            <td style={{ whiteSpace: 'nowrap' }}>{b.root && <FixButton targetId={id} preset={{ kind: b.state === 'active' ? 'cancel_query' : 'end_session', params: { pid: b.pid }, reason: `Session ${b.pid} (${b.user}${b.app ? ` · ${b.app}` : ''}) is blocking ${b.blocking} sessions.` }} label={b.state === 'active' ? 'Ask to cancel' : 'Ask to end'} />}</td></tr>)}</tbody></table></div>
+            <td style={{ whiteSpace: 'nowrap' }}>{b.root && <FixButton targetId={id} preset={{ kind: b.state === 'active' ? 'cancel_query' : 'end_session', params: { pid: b.pid, ...(b.serial ? { serial: b.serial } : {}) }, reason: `Session ${b.pid} (${b.user}${b.app ? ` · ${b.app}` : ''}) is blocking ${b.blocking} sessions.` }} label={b.state === 'active' ? 'Ask to cancel' : 'Ask to end'} />}</td></tr>)}</tbody></table></div>
         <span className="muted" style={{ fontSize: 12 }}>The session at the head of the chain is the one to look at: ending it (pg_terminate_backend) frees everyone behind it. Hex’s monitoring login can’t do that: ask for the fix, and a DBA approves it.</span>
       </Card> : <Notice kind="ok">No session is waiting on another session’s locks.</Notice>)}
       <Card title="Sessions" sub={`${r.data?.total ?? 0} client connections`} end={<span className="tabs"><Taken at={r.at} />
@@ -446,10 +477,16 @@ function Backups({ id, d, meta }) {
   const [b] = useDetail(id, 'backups');
   const L = d.latest, rep = r?.data, bk = b?.data, a = bk?.archiver;
   const rec = d.backupRecord;
+  const generic = bk?.facts;
   return (
     <>
       <div className="grid2">
-        <Card title="WAL archiving" sub="What point-in-time recovery depends on" end={<Taken at={b?.at} />}>
+        {generic ? <Card title={bk.title || 'Backups'} sub="As the database itself records them" end={<Taken at={b?.at} />}>
+          <div className="est-kv">{bk.facts.map((f) => <Fragment key={f.label}><span>{f.label}</span><span>{f.status ? <span className={`pill ${f.status}`}>{f.value}</span> : f.value}</span></Fragment>)}</div>
+          {bk.items?.length > 0 && <div className="table-wrap" style={{ marginTop: 10 }}><table className="data"><thead><tr>{bk.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+            <tbody>{bk.items.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v === null || v === undefined ? '—' : typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? dateTime(v) : String(v)}</td>)}</tr>)}</tbody></table></div>}
+        </Card>
+        : <Card title="WAL archiving" sub="What point-in-time recovery depends on" end={<Taken at={b?.at} />}>
           {!bk ? <Loading /> : bk.archiveMode === 'off' ? <p style={{ margin: 0 }}>Archiving is <strong>off</strong> on this server. That’s normal on managed services that back up for you (Neon, RDS, Azure, Cloud SQL); check their console for backup status. On your own servers, it means you can only restore to the last full backup.</p>
             : <div className="est-kv">
               <span>Archiving</span><span><span className={`pill ${L.archive_failures > 0 ? 'bad' : 'good'}`}>{L.archive_failures > 0 ? 'Failing' : 'On'}</span></span>
@@ -457,7 +494,7 @@ function Backups({ id, d, meta }) {
               <span>Files archived</span><span>{(a.archived ?? 0).toLocaleString('en-US')}</span>
               <span>Failures</span><span>{a.failed ? `${a.failed} · last ${ago(a.last_failed_time)} (${a.last_failed_wal})` : 'None'}</span>
             </div>}
-        </Card>
+        </Card>}
         <Card title="Backups and recovery record" sub="From Hex › Backups and recovery">
           {rec ? <div className="est-kv"><span>Status</span><span><span className="pill neutral">{rec.status}</span></span><span>Method</span><span>{rec.backup_method}</span><span>Last backup</span><span>{rec.last_backup}</span>
             <span>RPO target / actual</span><span>{rec.rpo_target_actual}</span><span>RTO target</span><span>{rec.rto_target}</span><span>Last restore test</span><span>{rec.last_restore_test}</span></div>
@@ -471,6 +508,7 @@ function Backups({ id, d, meta }) {
           : rep.standbys.length ? <div className="table-wrap"><table className="data"><thead><tr><th>Replica</th><th>Address</th><th>State</th><th>Sync</th><th className="num">Write lag</th><th className="num">Replay lag</th><th className="num">Behind</th></tr></thead>
             <tbody>{rep.standbys.map((s, i) => <tr key={i}><td>{s.name || '—'}</td><td>{s.client || '—'}</td><td>{s.state}</td><td>{s.sync_state}</td><td className="num">{fmtUnit('s', s.write_lag ?? 0)}</td><td className="num">{fmtUnit('s', s.replay_lag ?? 0)}</td><td className="num">{fmtUnit('bytes', s.behind_bytes ?? 0)}</td></tr>)}</tbody></table></div>
             : <p className="muted" style={{ margin: 0 }}>No replicas are streaming from this server.</p>}
+        {rep?.note && <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>{rep.note}</p>}
         {rep?.slots?.length > 0 && <><strong style={{ fontSize: 13 }}>Replication slots</strong>
           <div className="table-wrap"><table className="data"><thead><tr><th>Slot</th><th>Type</th><th>In use</th><th className="num">WAL held back</th></tr></thead>
             <tbody>{rep.slots.map((s) => <tr key={s.name}><td className="mono">{s.name}</td><td>{s.type}</td><td>{s.active ? <span className="pill good">Yes</span> : <span className="pill warn">No</span>}</td><td className="num">{s.retained_bytes === null ? '—' : fmtUnit('bytes', s.retained_bytes)}</td></tr>)}</tbody></table></div>
@@ -703,7 +741,9 @@ function TargetForm({ start, meta, onDone, onCancel }) {
   const [sql] = useLoad(() => api.get(`/api/monitor/setup-sql?engine=${meta.engines.find((e) => e.id === t.engine)?.ready ? t.engine : 'postgres'}&db=${encodeURIComponent(t.dbname || '')}`), [t.engine, t.dbname]);
   const set = (k) => (e) => setT({ ...t, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const eng = meta.engines.find((e) => e.id === t.engine);
-  const body = () => ({ ...t, port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined, storageLimitGb: t.storageLimitGb ? Number(t.storageLimitGb) : null, agentId: viaAgent && t.agentId ? Number(t.agentId) : null });
+  const L = (k, d) => eng?.labels?.[k] || d;
+  const setExtra = (k) => (e) => setT({ ...t, extra: { ...(t.extra || {}), [k]: e.target.value } });
+  const body = () => ({ ...t, extra: Object.fromEntries(Object.entries(t.extra || {}).filter(([, v]) => v !== '' && v != null)), port: t.port ? Number(t.port) : null, interval: Number(t.interval), estateId: t.estateId ? Number(t.estateId) : null, password: t.password || undefined, storageLimitGb: t.storageLimitGb ? Number(t.storageLimitGb) : null, agentId: viaAgent && t.agentId ? Number(t.agentId) : null });
   const run = async () => { setBusy(true); setTest(null); try { setTest(await api.post('/api/monitor/test', { ...body(), id: t.id })); } catch (e) { setTest({ ok: false, error: e.message }); } setBusy(false); };
   const save = async () => { setBusy(true); setMsg(null); try { const r = t.id ? await api.put(`/api/monitor/targets/${t.id}`, body()) : await api.post('/api/monitor/targets', body()); onDone(r); } catch (e) { setMsg(e.message); } setBusy(false); };
   const del = async () => { if (!window.confirm(`Stop monitoring ${t.name}? Its readings and incidents are removed.`)) return; await api.del(`/api/monitor/targets/${t.id}`); onDone(null); };
@@ -716,21 +756,25 @@ function TargetForm({ start, meta, onDone, onCancel }) {
           <Field label="Name in Hex"><input value={t.name} onChange={set('name')} /></Field>
           <Field label="Engine"><select value={t.engine} onChange={(e) => { const x = meta.engines.find((y) => y.id === e.target.value); setT({ ...t, engine: x.id, port: x.port }); }}>
             {meta.engines.map((e) => <option key={e.id} value={e.id}>{e.name}{e.ready ? '' : ' (coming)'}</option>)}</select></Field>
+          {t.engine === 'snowflake' && <Notice>Hex reads warehouse queues every check without waking a warehouse. Query history, credits and storage need one, so it reads them every 15 minutes on the warehouse you name, about 4 minutes of an X-Small warehouse an hour.</Notice>}
           <Field label="Connect" hint={viaAgent ? 'An agent inside the database’s network checks it and sends the readings' : 'Hex connects to the database itself'}><select value={t.mode} onChange={set('mode')}><option value="direct">Directly from Hex</option><option value="agent">Through a Hex agent</option></select></Field>
           {viaAgent && <Field label="Agent" hint={agents?.items.length ? 'Or leave unchosen: the first agent whose config names this database takes it on' : 'Add one under Hex agents first'}><select value={t.agentId || ''} onChange={set('agentId')}><option value="">Whichever agent names it</option>{agents?.items.filter((a) => !a.sample).map((a) => <option key={a.id} value={a.id}>{a.name}{a.hostname ? ` · ${a.hostname}` : ''}</option>)}</select></Field>}
           {!viaAgent && <>
-          <Field label="Host" hint="Must be reachable from where Hex runs"><input value={t.host} onChange={set('host')} placeholder="db.example.com" /></Field>
-          <Field label="Port"><input type="number" value={t.port || ''} onChange={set('port')} /></Field>
-          <Field label="Database"><input value={t.dbname} onChange={set('dbname')} /></Field>
-          <Field label="Login"><input value={t.username} onChange={set('username')} autoComplete="off" /></Field>
-          <Field label="Password" hint={t.id && t.hasPassword ? 'Leave empty to keep the saved one' : 'Encrypted when saved; never shown again'}><input type="password" value={t.password} onChange={set('password')} autoComplete="new-password" /></Field>
-          <Field label="Encryption (TLS)"><select value={t.ssl} onChange={set('ssl')}><option value="prefer">Use if the server offers it</option><option value="require">Require</option><option value="verify">Require and verify the certificate</option><option value="disable">Off</option></select></Field>
+          <Field label={L('host', 'Host')} hint={eng?.keyAuth ? 'As in its URL: myorg-myaccount, or a locator like xy12345.east-us-2.azure' : 'Must be reachable from where Hex runs'}><input value={t.host} onChange={set('host')} placeholder={eng?.keyAuth ? 'myorg-myaccount' : t.engine === 'mongodb' ? 'db1.example.com, db2.example.com' : 'db.example.com'} /></Field>
+          {!eng?.noPort && <Field label="Port"><input type="number" value={t.port || ''} onChange={set('port')} /></Field>}
+          <Field label={L('dbname', 'Database')}><input value={t.dbname} onChange={set('dbname')} /></Field>
+          <Field label={L('username', 'Login')}><input value={t.username} onChange={set('username')} autoComplete="off" /></Field>
+          {eng?.keyAuth
+            ? <Field label={L('password', 'Password')} hint={t.id && t.hasPassword ? 'Leave empty to keep the saved key' : 'Paste the whole .p8 file. Encrypted when saved; never shown again'}><textarea rows={4} value={t.password} onChange={set('password')} placeholder="-----BEGIN PRIVATE KEY-----" spellCheck={false} style={{ fontFamily: 'var(--mono, monospace)', fontSize: 12 }} /></Field>
+            : <Field label="Password" hint={t.id && t.hasPassword ? 'Leave empty to keep the saved one' : 'Encrypted when saved; never shown again'}><input type="password" value={t.password} onChange={set('password')} autoComplete="new-password" /></Field>}
+          {(eng?.extra || []).map((x) => <Field key={x.key} label={x.label}><input value={t.extra?.[x.key] || ''} onChange={setExtra(x.key)} placeholder={x.placeholder} /></Field>)}
+          {!eng?.keyAuth && <Field label="Encryption (TLS)"><select value={t.ssl} onChange={set('ssl')}><option value="prefer">Use if the server offers it</option><option value="require">Require</option><option value="verify">Require and verify the certificate</option><option value="disable">Off</option></select></Field>}
           </>}
           <Field label="Storage limit (GB)" hint="Its disk or plan size, for the storage forecast"><input type="number" min="0" step="any" value={t.storageLimitGb ?? ''} onChange={set('storageLimitGb')} /></Field>
           <Field label="Check every"><select value={t.interval} onChange={set('interval')}>{[15, 30, 60, 120, 300, 600, 900].map((s) => <option key={s} value={s}>{s >= 60 ? `${s / 60} min` : `${s} s`}</option>)}</select></Field>
         </div>
         <label className="hx-check"><input type="checkbox" checked={t.enabled} onChange={set('enabled')} /> Checking is on</label>
-        {t.id && !viaAgent && <FixLogin t={t} />}
+        {t.id && !viaAgent && !['mongodb', 'snowflake'].includes(t.engine) && <FixLogin t={t} />}
         {!eng?.ready && <Notice>{eng?.name} monitoring is coming in a later release. You can add it now; Hex will start checking once it’s built.</Notice>}
         {test && <Notice kind={test.ok ? 'ok' : 'error'}>{test.ok ? `Connected in ${test.took} ms · ${test.version} · ${test.role}${test.topQueries ? ' · top queries on' : ' · top queries off (see the setup script)'}` : `Couldn’t connect: ${test.error}`}</Notice>}
         {msg && <Notice kind="error">{msg}</Notice>}

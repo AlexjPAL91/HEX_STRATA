@@ -108,8 +108,14 @@ export async function indexAdvice(targetId) {
   const tb = (await one("SELECT data FROM mon_snapshots WHERE target_id = $1 AND kind = 'tables'", [targetId]))?.data;
   const indexes = ix?.items || [], tables = tb?.items || [];
   const since = ix?.statsReset || null;
-  const unused = indexes.filter((i) => !i.unique && !i.primary && Number(i.scans) === 0 && i.size >= MB)
-    .map((i) => ({ ...i, sql: `DROP INDEX CONCURRENTLY ${i.schema && i.schema !== 'public' ? `${qi(i.schema)}.` : ''}${qi(i.name)};`, why: `Not used since statistics were last reset${since ? ` (${new Date(since).toISOString().slice(0, 10)})` : ''}; it takes ${bytes(i.size)} and slows every write to ${i.table}.` }))
+  const t = await one('SELECT engine FROM mon_targets WHERE id = $1', [targetId]);
+  const engine = t?.engine || 'postgres';
+  const { fixSql } = await import('./automate.js');
+  const sqlFor = (kind, p) => { try { return fixSql(kind, p, engine); } catch { return null; } };
+  const own = (i) => (i.schema && i.schema !== 'public' && i.schema !== 'dbo' ? { schema: i.schema } : engine === 'oracle' ? { schema: i.schema } : {});
+  // an index whose use isn't known (scans null) is never called unused
+  const unused = indexes.filter((i) => !i.unique && !i.primary && i.scans !== null && i.scans !== undefined && Number(i.scans) === 0 && i.size >= MB)
+    .map((i) => ({ ...i, sql: sqlFor('drop_index', { name: i.name, table: i.table, ...own(i) }), why: `Not used since statistics were last reset${since ? ` (${new Date(since).toISOString().slice(0, 10)})` : ''}; it takes ${bytes(i.size)} and slows every write to ${i.table}.` }))
     .sort((a, b) => b.size - a.size);
   // duplicates: same table and the same leading columns as another index
   const colsOf = (def) => (String(def).match(/USING \w+ \((.+)\)/) || [])[1]?.split(',').map((c) => c.trim()) || [];
@@ -118,7 +124,7 @@ export async function indexAdvice(targetId) {
     if (a === b || a.table !== b.table || a.schema !== b.schema || a.primary || a.unique) continue;
     const ca = colsOf(a.def), cb = colsOf(b.def);
     if (ca.length && ca.length <= cb.length && ca.every((c, i) => c === cb[i]) && !(ca.length === cb.length && a.name > b.name))
-      dup.push({ ...a, coveredBy: b.name, sql: `DROP INDEX CONCURRENTLY ${qi(a.name)};`, why: `${b.name} already starts with (${ca.join(', ')}), so it serves the same lookups.` });
+      dup.push({ ...a, coveredBy: b.name, sql: sqlFor('drop_index', { name: a.name, table: a.table, ...own(a) }), why: `${b.name} already starts with (${ca.join(', ')}), so it serves the same lookups.` });
   }
   // missing: full-table reads in the plans Hex holds, then tables read mostly by full scans
   const plans = await many(`SELECT q.queryid, q.query, q.plan, (SELECT sum(total_ms) FROM mon_query_stats s WHERE s.target_id = q.target_id AND s.queryid = q.queryid AND s.bucket > now() - interval '24 hours') AS ms
@@ -131,26 +137,37 @@ export async function indexAdvice(targetId) {
     if (m) { m.queries.push({ id: p.queryid, query: p.query.slice(0, 200), ms: p.ms }); m.ms += p.ms || 0; }
     else missing.push({ ...s, ms: p.ms || 0, queries: [{ id: p.queryid, query: p.query.slice(0, 200), ms: p.ms }], why: `Queries filter ${s.table} on ${s.columns.join(', ')} but have to read the whole table.` });
   }
+  // SQL Server's own wish list of indexes, with how much cheaper it expects the queries to be
+  for (const m of ix?.missing || []) {
+    const cols = m.columns.slice(0, 5);
+    if (!cols.length || missing.some((x) => x.table === m.table && x.columns.join() === cols.join())) continue;
+    missing.push({ table: m.table, schema: m.schema, columns: cols, include: m.include, sql: sqlFor('create_index', { table: m.table, columns: cols, ...(m.schema ? { schema: m.schema } : {}) }), ms: (m.uses || 0) * (m.impact || 0),
+      queries: [], why: `SQL Server expects queries on ${m.table} to be ${Math.round(m.impact || 0)}% cheaper with this index; it would have used it ${Number(m.uses || 0).toLocaleString('en-US')} times since the server started.${m.include?.length ? ` It also suggests including ${m.include.join(', ')}.` : ''}` });
+  }
   const scanned = tables.filter((t) => t.live > 100000 && t.seq_scan > 50 && t.seq_read / Math.max(1, t.seq_scan) > 0.5 * t.live && t.seq_scan > 2 * t.idx_scan && !missing.some((m) => m.table === t.name))
     .map((t) => ({ table: t.name, schema: t.schema, seqScans: t.seq_scan, idxScans: t.idx_scan, rows: t.live, why: `${Number(t.seq_scan).toLocaleString('en-US')} full reads of ${Number(t.live).toLocaleString('en-US')} rows, against ${Number(t.idx_scan).toLocaleString('en-US')} index reads. Find the queries filtering it and check their plans.` }));
-  return { at: ix ? new Date() : null, statsReset: since, unused, duplicate: dup, missing: missing.sort((a, b) => b.ms - a.ms), scanned, totals: { indexes: indexes.length, unusedBytes: unused.reduce((n, i) => n + Number(i.size), 0) } };
+  return { at: ix ? new Date() : null, engine, statsReset: since, unused, duplicate: dup, missing: missing.sort((a, b) => b.ms - a.ms), scanned, totals: { indexes: indexes.length, unusedBytes: unused.reduce((n, i) => n + Number(i.size), 0) } };
 }
 
 /* ---------- vacuum and bloat ---------- */
 export async function vacuumView(targetId) {
   const tb = (await one("SELECT data, at FROM mon_snapshots WHERE target_id = $1 AND kind = 'tables'", [targetId]));
+  const engine = tb?.data?.engine || 'postgres';
+  // only PostgreSQL vacuums; MySQL and MongoDB have free space inside tables instead; SQL Server and Oracle have statistics to keep fresh
+  const deadWord = engine === 'postgres' ? 'dead rows' : 'free space inside it';
+  const canVacuum = engine === 'postgres' || engine === 'mysql', canAnalyze = ['postgres', 'sqlserver', 'mysql', 'oracle'].includes(engine);
   const items = (tb?.data?.items || []).map((t) => {
     const deadPct = t.live + t.dead ? (100 * t.dead) / (t.live + t.dead) : 0;
     const vacAgeH = t.vacuumed ? (Date.now() - new Date(t.vacuumed)) / 3600e3 : null;
     const flags = [];
-    if (deadPct >= 20 && t.dead > 10000) flags.push({ level: deadPct >= 40 ? 'bad' : 'warn', text: `${Math.round(deadPct)}% dead rows` });
-    if (t.live > 10000 && (vacAgeH === null || vacAgeH > 7 * 24)) flags.push({ level: 'warn', text: vacAgeH === null ? 'never vacuumed' : `not vacuumed for ${Math.round(vacAgeH / 24)} days` });
-    if (t.xid_age > 1.2e9) flags.push({ level: t.xid_age > 1.6e9 ? 'bad' : 'warn', text: `transaction ID age ${(t.xid_age / 1e9).toFixed(2)} billion` });
+    if (deadPct >= 20 && t.dead > 10000) flags.push({ level: deadPct >= 40 ? 'bad' : 'warn', text: `${Math.round(deadPct)}% ${deadWord}` });
+    if (engine === 'postgres' && t.live > 10000 && (vacAgeH === null || vacAgeH > 7 * 24)) flags.push({ level: 'warn', text: vacAgeH === null ? 'never vacuumed' : `not vacuumed for ${Math.round(vacAgeH / 24)} days` });
+    if (engine === 'postgres' && t.xid_age > 1.2e9) flags.push({ level: t.xid_age > 1.6e9 ? 'bad' : 'warn', text: `transaction ID age ${(t.xid_age / 1e9).toFixed(2)} billion` });
     if (t.live > 10000 && t.mod_since_analyze > 0.2 * t.live) flags.push({ level: 'warn', text: 'statistics out of date' });
     return { ...t, deadPct, wasteBytes: Math.round(t.heap * deadPct / 100), vacAgeH, flags,
-      fix: flags.some((f) => /dead|vacuum/.test(f.text)) ? 'vacuum' : flags.some((f) => /statistics/.test(f.text)) ? 'analyze' : null };
+      fix: canVacuum && flags.some((f) => /dead|vacuum|free space/.test(f.text)) ? 'vacuum' : canAnalyze && flags.some((f) => /statistics/.test(f.text)) ? 'analyze' : null };
   }).sort((a, b) => b.flags.length - a.flags.length || b.wasteBytes - a.wasteBytes);
-  return { at: tb?.at || null, items, totals: { tables: items.length, flagged: items.filter((t) => t.flags.length).length, wasteBytes: items.reduce((n, t) => n + t.wasteBytes, 0) } };
+  return { at: tb?.at || null, engine, items, totals: { tables: items.length, flagged: items.filter((t) => t.flags.length).length, wasteBytes: items.reduce((n, t) => n + t.wasteBytes, 0) } };
 }
 
 /* ---------- waits per query ---------- */

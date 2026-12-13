@@ -60,17 +60,49 @@ export const FIXES = {
   drop_index: { name: 'Drop an unused index', about: 'Dropped concurrently. Writes to the table get a little faster and the space is freed.', sql: (p) => `DROP INDEX CONCURRENTLY ${rel(p.schema, p.name)};` },
   reindex: { name: 'Rebuild an index', about: 'REINDEX CONCURRENTLY: rebuilds a bloated index without blocking writes.', sql: (p) => `REINDEX INDEX CONCURRENTLY ${rel(p.schema, p.name)};` },
 };
-/** Check a fix's parameters strictly: whole numbers for sessions, plain identifiers for tables, indexes and columns. */
-export function fixSql(kind, p = {}) {
+// the same fixes in each engine's own SQL; a missing entry means Hex can't run that fix on that engine
+const bq = (s) => `[${String(s).replace(/]/g, ']]')}]`, mq = (s) => `\`${String(s).replace(/`/g, '``')}\``, oq = (s) => `"${String(s).toUpperCase()}"`;
+const ENGINE_FIXES = {
+  sqlserver: {
+    cancel_query: (p) => `KILL ${p.pid};`, end_session: (p) => `KILL ${p.pid};`,
+    analyze: (p) => `UPDATE STATISTICS ${bq(p.schema || 'dbo')}.${bq(p.table)};`,
+    create_index: (p) => `CREATE INDEX ${bq(`ix_${p.table}_${p.columns.join('_')}`.slice(0, 120))} ON ${bq(p.schema || 'dbo')}.${bq(p.table)} (${p.columns.map(bq).join(', ')}) WITH (ONLINE = ON);`,
+    drop_index: (p) => `DROP INDEX ${bq(p.name)} ON ${bq(p.schema || 'dbo')}.${bq(p.table)};`,
+    reindex: (p) => `ALTER INDEX ${bq(p.name)} ON ${bq(p.schema || 'dbo')}.${bq(p.table)} REBUILD WITH (ONLINE = ON);`,
+  },
+  mysql: {
+    cancel_query: (p) => `KILL QUERY ${p.pid};`, end_session: (p) => `KILL ${p.pid};`,
+    analyze: (p) => `ANALYZE TABLE ${p.schema ? `${mq(p.schema)}.` : ''}${mq(p.table)};`, vacuum: (p) => `OPTIMIZE TABLE ${p.schema ? `${mq(p.schema)}.` : ''}${mq(p.table)};`,
+    create_index: (p) => `ALTER TABLE ${p.schema ? `${mq(p.schema)}.` : ''}${mq(p.table)} ADD INDEX (${p.columns.map(mq).join(', ')}), ALGORITHM = INPLACE, LOCK = NONE;`,
+    drop_index: (p) => `ALTER TABLE ${p.schema ? `${mq(p.schema)}.` : ''}${mq(p.table)} DROP INDEX ${mq(p.name)}, ALGORITHM = INPLACE, LOCK = NONE;`,
+  },
+  oracle: {
+    cancel_query: (p) => `ALTER SYSTEM CANCEL SQL '${p.pid}, ${p.serial}'`, end_session: (p) => `ALTER SYSTEM KILL SESSION '${p.pid},${p.serial}' IMMEDIATE`,
+    analyze: (p) => `BEGIN DBMS_STATS.GATHER_TABLE_STATS('${String(p.schema).toUpperCase()}', '${String(p.table).toUpperCase()}'); END;`,
+    create_index: (p) => `CREATE INDEX ${oq(p.schema)}.${oq(`IX_${p.table}_${p.columns.join('_')}`.slice(0, 120))} ON ${oq(p.schema)}.${oq(p.table)} (${p.columns.map(oq).join(', ')}) ONLINE`,
+    drop_index: (p) => `DROP INDEX ${oq(p.schema)}.${oq(p.name)} ONLINE`,
+    reindex: (p) => `ALTER INDEX ${oq(p.schema)}.${oq(p.name)} REBUILD ONLINE`,
+  },
+};
+const ENGINE_NAMES = { sqlserver: 'SQL Server', mysql: 'MySQL', oracle: 'Oracle', mongodb: 'MongoDB', snowflake: 'Snowflake' };
+
+/** Check a fix's parameters strictly (whole numbers for sessions, plain identifiers for everything else) and build its SQL for the engine. */
+export function fixSql(kind, p = {}, engine = 'postgres') {
   const f = FIXES[kind];
   if (!f) throw new Error('Hex doesn’t know that fix.');
   const okId = (v) => typeof v === 'string' && IDENT.test(v);
   if (['cancel_query', 'end_session'].includes(kind) && !(Number.isInteger(p.pid) && p.pid > 0)) throw new Error('Name the session by its process number.');
+  if (engine === 'oracle' && ['cancel_query', 'end_session'].includes(kind) && !(Number.isInteger(p.serial) && p.serial > 0)) throw new Error('Oracle needs the session’s serial number as well.');
   if (['analyze', 'vacuum', 'create_index'].includes(kind) && !okId(p.table)) throw new Error('Name the table.');
   if (['drop_index', 'reindex'].includes(kind) && !okId(p.name)) throw new Error('Name the index.');
-  if (p.schema !== undefined && p.schema !== null && !okId(p.schema)) throw new Error('That schema name isn’t valid.');
+  if (['drop_index', 'reindex'].includes(kind) && engine !== 'postgres' && engine !== 'oracle' && !okId(p.table)) throw new Error('Name the table the index is on.');
+  if (engine === 'oracle' && ['analyze', 'create_index', 'drop_index', 'reindex'].includes(kind) && !okId(p.schema)) throw new Error('Name the schema (the table’s owner).');
+  if (p.schema !== undefined && p.schema !== null && p.schema !== '' && !okId(p.schema)) throw new Error('That schema name isn’t valid.');
   if (kind === 'create_index' && !(Array.isArray(p.columns) && p.columns.length && p.columns.length <= 5 && p.columns.every(okId))) throw new Error('Name one to five columns.');
-  return f.sql(p);
+  if (engine === 'postgres') return f.sql(p);
+  const e = ENGINE_FIXES[engine]?.[kind];
+  if (!e) throw new Error(`Hex can’t run “${f.name.toLowerCase()}” on ${ENGINE_NAMES[engine] || engine}. Do it in the database’s own tools.`);
+  return e(p);
 }
 
 /** Run an approved fix: simulated on a sample, with the fix login on a direct database, or left for the agent. */
@@ -80,12 +112,13 @@ export async function runFix(fix) {
   if (t.mode === 'sample') return set('done', 'Done (sample database: simulated).');
   if (t.mode === 'agent') return set('approved', 'Waiting for the database’s Hex agent to run it.');
   if (!t.fix_username || !t.fix_secret) return set('approved', 'No fix login is set for this database, so run the SQL by hand, then mark it done.');
+  if (!COLLECTORS[t.engine]?.connect || t.engine === 'mongodb') return set('approved', 'Run it by hand, then mark it done.');
   const col = COLLECTORS[t.engine];
   await set('running', 'Running…');
   let c;
   try {
     c = await col.connect({ ...t, username: t.fix_username }, await open(t.fix_secret));
-    await c.query("SET statement_timeout = '30min'");
+    if (t.engine === 'postgres') await c.query("SET statement_timeout = '30min'");
     const r = await c.query(fix.sql);
     const v = r.rows?.[0] ? Object.values(r.rows[0])[0] : null;
     return set('done', v === false ? 'PostgreSQL ran it but the session had already gone.' : `Done${r.command ? ` (${r.command})` : ''}.`);

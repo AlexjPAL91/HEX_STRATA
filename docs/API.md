@@ -45,9 +45,9 @@ Viewers can read everything except sessions, locks and query text. Analysts can 
 | GET | /api/monitor/targets | any | Monitored databases (never the password) |
 | GET | /api/monitor/targets/:id | any | One database: status, latest reading of each metric, server info, incidents, rules, backup record |
 | GET | /api/monitor/targets/:id/series?metrics=a,b&range=1h\|6h\|24h\|7d\|14d | any | Readings in time buckets |
-| GET | /api/monitor/targets/:id/detail/:kind | any; sessions, locks, queries need analyst | Latest sessions, locks, queries, replication or backups |
+| GET | /api/monitor/targets/:id/detail/:kind | any; sessions, locks, queries need analyst | Latest sessions, locks, queries, replication, backups, or `engine` (that engine's own panels: SQL Server files, Oracle tablespaces, Snowflake warehouses) |
 | POST | /api/monitor/test | DBA | Try a connection without saving |
-| POST | /api/monitor/targets | DBA | Add a database (checked straight away) |
+| POST | /api/monitor/targets | DBA | Add a database (checked straight away). `engine` is postgres, sqlserver, oracle, mysql, mongodb or snowflake; `extra` holds engine settings (MongoDB `authSource`, `replicaSet`; Snowflake `warehouse`, `role`, `historyEveryMin`). For Snowflake the password is the private key (PEM) |
 | PUT | /api/monitor/targets/:id | DBA | Change, pause or resume (an empty password keeps the saved one) |
 | DELETE | /api/monitor/targets/:id | DBA | Stop monitoring and remove its history |
 | POST | /api/monitor/targets/:id/poll | DBA | Check now |
@@ -111,7 +111,7 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 | GET | /api/monitor/incidents/:id/runbooks | any | Matching runbooks with the steps done |
 | POST | /api/monitor/incidents/:id/steps | analyst | `{ runbookId, step, done }` |
 | GET | /api/monitor/fixes?status=all\|waiting\|open | any | Fixes, with the kinds Hex knows |
-| POST | /api/monitor/fixes | analyst | Ask for a fix `{ targetId, kind, params, reason, incidentId }`; Hex builds the SQL |
+| POST | /api/monitor/fixes | analyst | Ask for a fix `{ targetId, kind, params, reason, incidentId }`; Hex builds the SQL in the database's own dialect and returns `{ id, sql }`. Oracle sessions need `params.serial`; SQL Server and MySQL name the index's `table` to drop or rebuild it |
 | POST | /api/monitor/fixes/:id/approve \| reject | DBA, not the asker | Decide, with `{ note }`; approval runs it (fix login, agent, or by hand) |
 | POST | /api/monitor/fixes/:id/done | DBA | Mark an approved fix run by hand |
 | PUT | /api/monitor/targets/:id/fix-login | DBA | `{ username, password }`: the login fixes run with (empty username removes it) |

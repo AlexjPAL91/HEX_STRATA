@@ -13,7 +13,8 @@ const FST = { requested: ['warn', 'Waiting for approval'], approved: ['info', 'A
 const ago = (v) => { const s = (Date.now() - new Date(v).getTime()) / 1000; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
 
 /* ---------- asking for a fix ---------- */
-const FIX_FIELDS = { cancel_query: ['pid'], end_session: ['pid'], analyze: ['schema', 'table'], vacuum: ['schema', 'table'], create_index: ['schema', 'table', 'columns'], drop_index: ['schema', 'name'], reindex: ['schema', 'name'] };
+// serial: Oracle only; table for drop and rebuild: SQL Server and MySQL name the index's table
+const FIX_FIELDS = { cancel_query: ['pid', 'serial'], end_session: ['pid', 'serial'], analyze: ['schema', 'table'], vacuum: ['schema', 'table'], create_index: ['schema', 'table', 'columns'], drop_index: ['schema', 'table', 'name'], reindex: ['schema', 'table', 'name'] };
 const FIX_NAMES = { cancel_query: 'Cancel a query', end_session: 'End a session', analyze: 'Refresh statistics', vacuum: 'Vacuum a table', create_index: 'Create an index', drop_index: 'Drop an unused index', reindex: 'Rebuild an index' };
 /** A button that asks for a fix (a DBA other than you approves it). `preset` fills the form: { kind, params, reason, incidentId }. */
 export function FixButton({ targetId, preset = {}, label, small = true, onDone }) {
@@ -27,9 +28,9 @@ export function FixButton({ targetId, preset = {}, label, small = true, onDone }
 }
 function FixDialog({ targetId, preset, onClose }) {
   const [kind, setKind] = useState(preset.kind || 'analyze');
-  const [p, setP] = useState({ schema: '', table: '', name: '', pid: '', columns: '', ...Object.fromEntries(Object.entries(preset.params || {}).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)])) });
+  const [p, setP] = useState({ schema: '', table: '', name: '', pid: '', serial: '', columns: '', ...Object.fromEntries(Object.entries(preset.params || {}).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)])) });
   const [reason, setReason] = useState(preset.reason || ''), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [sent, setSent] = useState(false);
-  const params = () => { const o = {}; for (const f of FIX_FIELDS[kind]) { const v = p[f]?.trim(); if (!v) continue; o[f] = f === 'pid' ? Number(v) : f === 'columns' ? v.split(',').map((x) => x.trim()).filter(Boolean) : v; } return o; };
+  const params = () => { const o = {}; for (const f of FIX_FIELDS[kind]) { const v = p[f]?.trim(); if (!v) continue; o[f] = f === 'pid' || f === 'serial' ? Number(v) : f === 'columns' ? v.split(',').map((x) => x.trim()).filter(Boolean) : v; } return o; };
   const send = async () => { setBusy(true); setMsg(null); try { await api.post('/api/monitor/fixes', { targetId, kind, params: params(), reason, incidentId: preset.incidentId || null }); setSent(true); } catch (e) { setMsg(e.message); } setBusy(false); };
   useEffect(() => { const k = (e) => { if (e.key === 'Escape') onClose(false); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [onClose]);
   return (
@@ -40,8 +41,8 @@ function FixDialog({ targetId, preset, onClose }) {
           <div className="tabs"><Link className="btn" to="/hex/fixes">Open Fixes</Link><button className="btn primary" onClick={() => onClose(true)}>Done</button></div></> : <>
           <div className="hx-form">
             <Field label="Fix"><select value={kind} onChange={(e) => setKind(e.target.value)}>{Object.entries(FIX_NAMES).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></Field>
-            {FIX_FIELDS[kind].map((f) => <Field key={f} label={{ pid: 'Session (process number)', schema: 'Schema (optional)', table: 'Table', name: 'Index', columns: 'Columns, in order' }[f]}>
-              <input value={p[f] || ''} onChange={(e) => setP({ ...p, [f]: e.target.value })} placeholder={f === 'columns' ? 'customer_id, status' : f === 'schema' ? 'public' : ''} inputMode={f === 'pid' ? 'numeric' : undefined} /></Field>)}
+            {FIX_FIELDS[kind].map((f) => <Field key={f} label={{ pid: 'Session (process number)', serial: 'Serial number (Oracle only)', schema: 'Schema (optional; Oracle: the owner)', table: ['drop_index', 'reindex'].includes(kind) ? 'Table (not needed on PostgreSQL or Oracle)' : 'Table', name: 'Index', columns: 'Columns, in order' }[f]}>
+              <input value={p[f] || ''} onChange={(e) => setP({ ...p, [f]: e.target.value })} placeholder={f === 'columns' ? 'customer_id, status' : f === 'schema' ? 'public' : ''} inputMode={f === 'pid' || f === 'serial' ? 'numeric' : undefined} /></Field>)}
           </div>
           <Field label="Why" hint="The approver sees this"><textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           {msg && <Notice kind="error">{msg}</Notice>}
@@ -57,7 +58,7 @@ export function RunbookPanel({ incident, canAct }) {
   const [rbs, reload] = useLoad(() => api.get(`/api/monitor/incidents/${incident.id}/runbooks`), [incident.id]);
   if (!rbs?.length) return null;
   const tick = async (rb, s, done) => { await api.post(`/api/monitor/incidents/${incident.id}/steps`, { runbookId: rb.id, step: s.n, done }); reload(); };
-  const presetFor = (fix) => ({ kind: fix, incidentId: incident.id, reason: `For incident ${incident.id}: ${incident.title}`, params: incident.evidence?.pid ? { pid: incident.evidence.pid } : {} });
+  const presetFor = (fix) => ({ kind: fix, incidentId: incident.id, reason: `For incident ${incident.id}: ${incident.title}`, params: incident.evidence?.pid ? { pid: incident.evidence.pid, ...(incident.evidence.serial ? { serial: incident.evidence.serial } : {}) } : {} });
   return rbs.map((rb) => {
     const done = rb.steps.filter((s) => s.done).length;
     return (

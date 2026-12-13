@@ -127,16 +127,17 @@ export default async function wave4Routes(app, { member, analyst, dba }) {
   });
   app.post('/api/monitor/fixes', { preHandler: analyst }, async (req) => {
     const b = parse(z.object({ targetId: z.coerce.number().int(), kind: z.enum(Object.keys(FIXES)), params: z.record(z.any()).default({}), reason: z.string().max(1000).default(''), incidentId: z.coerce.number().int().nullable().optional() }), req.body);
-    const t = await one('SELECT id, name FROM mon_targets WHERE id = $1', [b.targetId]);
+    const t = await one('SELECT id, name, engine FROM mon_targets WHERE id = $1', [b.targetId]);
     if (!t) throw notFound('There’s no monitored database with that number.');
     if (b.params.pid !== undefined) b.params.pid = Number(b.params.pid);
-    let sql; try { sql = fixSql(b.kind, b.params); } catch (e) { throw badRequest(e.message); }
+    if (b.params.serial !== undefined) b.params.serial = Number(b.params.serial);
+    let sql; try { sql = fixSql(b.kind, b.params, t.engine); } catch (e) { throw badRequest(e.message); }
     const f = await one('INSERT INTO mon_fixes (target_id, kind, params, sql, reason, incident_id, requested_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id', [t.id, b.kind, JSON.stringify(b.params), sql, b.reason, b.incidentId || null, req.user.id]);
     if (b.incidentId) await q("INSERT INTO mon_incident_events (incident_id, user_id, kind, text) VALUES ($1, $2, 'note', $3)", [b.incidentId, req.user.id, `Asked for a fix: ${FIXES[b.kind].name} (${sql})`]);
     const dbas = await many(`SELECT DISTINCT u.id FROM users u LEFT JOIN user_access a ON a.user_id = u.id AND a.area = 'hex' WHERE u.status = 'active' AND (u.is_admin OR a.role = 'dba') AND u.id <> $1`, [req.user.id]);
     for (const d of dbas) await q("INSERT INTO notifications (user_id, app, kind, title, body, link) VALUES ($1, 'Hex', 'approval', $2, $3, '/hex/fixes')", [d.id, `Fix to approve on ${t.name}: ${FIXES[b.kind].name}`, `${req.user.name}: ${b.reason || sql}`.slice(0, 300)]);
     await logActivity(req, 'Hex', 'Asked for a database fix', `${t.name}: ${sql}`);
-    return { id: f.id };
+    return { id: f.id, sql };
   });
   const decide = async (req, approve) => {
     const b = parse(z.object({ note: z.string().max(1000).default('') }), req.body || {});

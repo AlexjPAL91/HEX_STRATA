@@ -53,9 +53,9 @@ function Indexes({ t }) {
       <Stats items={[{ k: 'TO ADD', v: r.missing.length, s: 'from the plans of slow queries' }, { k: 'UNUSED', v: r.unused.length, s: `${bytes(r.totals.unusedBytes)} that every write still updates` },
         { k: 'DUPLICATE', v: r.duplicate.length, s: 'covered by another index' }, { k: 'INDEXES', v: r.totals.indexes, s: r.statsReset ? `use counted since ${new Date(r.statsReset).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : '' }]} />
       <Card title="Indexes to add" sub="Queries that read a whole table to find a few rows. Built concurrently, so writes carry on.">
-        {r.missing.map((m) => <div key={m.sql} className="tn-item">
-          <pre className="hx-code">{m.sql}</pre><p>{m.why}</p>
-          <p className="muted tn-q">For: {m.queries.map((q) => <code key={q.id}>{q.query.slice(0, 110)}{q.query.length > 110 ? '…' : ''}</code>)}</p>
+        {r.missing.map((m) => <div key={`${m.table}:${m.columns.join()}`} className="tn-item">
+          {m.sql && <pre className="hx-code">{m.sql}</pre>}<p>{m.why}</p>
+          {m.queries.length > 0 && <p className="muted tn-q">For: {m.queries.map((q) => <code key={q.id}>{q.query.slice(0, 110)}{q.query.length > 110 ? '…' : ''}</code>)}</p>}
           <FixButton targetId={t.id} preset={{ kind: 'create_index', params: { table: m.table, columns: m.columns, ...(m.schema !== 'public' ? { schema: m.schema } : {}) }, reason: m.why }} label="Ask to create it" /></div>)}
         {!r.missing.length && <p className="muted">None found in the plans Hex holds. Open a query’s plan (Queries tab) to add it to what Hex checks.</p>}
         {r.scanned.length > 0 && <><div className="ag-label" style={{ marginTop: 14 }}>Tables read mostly by full scans</div>
@@ -65,13 +65,13 @@ function Indexes({ t }) {
         <Card title="Unused indexes" sub="Never used since statistics were reset; keys and unique indexes are never listed">
           <div className="table-wrap"><table className="data"><thead><tr><th>Index</th><th style={{ textAlign: 'right' }}>Size</th><th /></tr></thead>
             <tbody>{r.unused.map((i) => <tr key={i.name}><td><strong>{i.name}</strong><div className="muted" style={{ fontSize: 12 }}>on {i.table}</div></td><td style={{ textAlign: 'right' }}>{bytes(i.size)}</td>
-              <td style={{ textAlign: 'right' }}><FixButton targetId={t.id} preset={{ kind: 'drop_index', params: { name: i.name }, reason: i.why }} label="Ask to drop" /></td></tr>)}
+              <td style={{ textAlign: 'right' }}><FixButton targetId={t.id} preset={{ kind: 'drop_index', params: { name: i.name, table: i.table, ...(i.schema && i.schema !== 'public' ? { schema: i.schema } : {}) }, reason: i.why }} label="Ask to drop" /></td></tr>)}
               {!r.unused.length && <tr><td colSpan={3} className="muted">Every index is used.</td></tr>}</tbody></table></div>
         </Card>
         <Card title="Duplicate indexes" sub="Another index starts with the same columns">
           <div className="table-wrap"><table className="data"><thead><tr><th>Index</th><th>Covered by</th><th /></tr></thead>
             <tbody>{r.duplicate.map((i) => <tr key={i.name}><td><strong>{i.name}</strong><div className="muted" style={{ fontSize: 12 }}>{bytes(i.size)} on {i.table}</div></td><td>{i.coveredBy}</td>
-              <td style={{ textAlign: 'right' }}><FixButton targetId={t.id} preset={{ kind: 'drop_index', params: { name: i.name }, reason: i.why }} label="Ask to drop" /></td></tr>)}
+              <td style={{ textAlign: 'right' }}><FixButton targetId={t.id} preset={{ kind: 'drop_index', params: { name: i.name, table: i.table, ...(i.schema && i.schema !== 'public' ? { schema: i.schema } : {}) }, reason: i.why }} label="Ask to drop" /></td></tr>)}
               {!r.duplicate.length && <tr><td colSpan={3} className="muted">No duplicates.</td></tr>}</tbody></table></div>
         </Card>
       </div>

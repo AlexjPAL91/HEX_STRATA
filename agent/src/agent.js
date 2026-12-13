@@ -3,11 +3,17 @@
 import pg from 'pg';
 import os from 'node:os';
 import * as postgres from './collectors/postgres.js';
+import * as sqlserver from './collectors/sqlserver.js';
+import * as oracle from './collectors/oracle.js';
+import * as mysql from './collectors/mysql.js';
+import * as mongodb from './collectors/mongodb.js';
+import * as snowflake from './collectors/snowflake.js';
 import { hostReadings } from './host.js';
 import { LogTail } from './logs.js';
 
 export const VERSION = '1.0.0';
-const COLLECTORS = { postgres };
+// the same collectors Hex uses; each engine's driver loads only when a database of that engine is checked
+const COLLECTORS = { postgres, sqlserver, oracle, mysql, mongodb, snowflake };
 
 export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch } = {}) {
   const base = String(cfg.hexUrl || '').replace(/\/+$/, '');
@@ -38,6 +44,7 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
     const col = COLLECTORS[d.engine || 'postgres'];
     if (!col) return call('/api/agent/report', { targetId: t.id, error: `This agent can’t check ${d.engine} yet.` });
     const t0 = Date.now();
+    if ((d.engine || 'postgres') !== 'postgres') return checkOther(t, d, col, t0);
     const client = new pg.Client({ connectionString: d.url, connectionTimeoutMillis: 10000, statement_timeout: 15000, application_name: 'Hex monitor', ssl: d.ssl === false ? false : d.ssl ? { rejectUnauthorized: d.ssl === 'verify' } : undefined });
     try {
       await client.connect();
@@ -49,6 +56,24 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
       if (e.status) throw e; // Hex refused the report: let the caller see it
       return call('/api/agent/report', { targetId: t.id, at: new Date(), took: Date.now() - t0, error: String(e.message || e).slice(0, 900) });
     } finally { await client.end().catch(() => {}); }
+  }
+
+  /** Other engines: connection details from the config file (the password never leaves this machine). */
+  async function checkOther(t, d, col, t0) {
+    const target = { host: d.host, port: d.port || col.defaultPort, dbname: d.database || '', username: d.user || '', ssl: d.ssl === false ? 'disable' : d.ssl || 'prefer', options: { extra: d.extra || {} } };
+    let c;
+    try {
+      c = await col.connect(target, d.password ?? (d.privateKeyFile ? (await import('node:fs')).readFileSync(d.privateKeyFile, 'utf8') : ''));
+      const res = await col.collect(c, state.prev.get(t.id) || null, target);
+      state.prev.set(t.id, res.prev);
+      const { prev, ...result } = res;
+      return await call('/api/agent/report', { targetId: t.id, at: new Date(), took: Date.now() - t0, result });
+    } catch (e) {
+      if (e.status) throw e;
+      const missing = /Cannot find (package|module) '(mssql|oracledb|mysql2|mongodb)/.exec(String(e.message));
+      return call('/api/agent/report', { targetId: t.id, at: new Date(), took: Date.now() - t0,
+        error: missing ? `This agent doesn’t have the ${missing[2]} driver. Run npm install in the agent’s folder (it installs the optional drivers).` : String(e.message || e).slice(0, 900) });
+    } finally { if (c) await c.end().catch(() => {}); }
   }
 
   async function checkDatabases() {
@@ -81,6 +106,20 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
     let n = 0;
     for (const f of r.fixes || []) {
       const d = (cfg.databases || []).find((x) => x.target === f.target);
+      const engine = d?.engine || 'postgres';
+      if (d && engine !== 'postgres') {
+        // SQL Server, Oracle and MySQL: the fix login is fixUser and fixPassword in hex-agent.json
+        if (!d.fixUser || ['mongodb', 'snowflake'].includes(engine)) { await call(`/api/agent/fixes/${f.id}`, { ok: false, result: ['mongodb', 'snowflake'].includes(engine) ? 'Hex can’t run fixes on this engine; run it by hand.' : `This agent has no fix login for ${f.target}. Add "fixUser" and "fixPassword" to that database in hex-agent.json, or run it by hand.` }); continue; }
+        let c;
+        try {
+          c = await COLLECTORS[engine].connect({ host: d.host, port: d.port || COLLECTORS[engine].defaultPort, dbname: d.database || '', username: d.fixUser, ssl: d.ssl === false ? 'disable' : d.ssl || 'prefer', options: { extra: d.extra || {} } }, d.fixPassword || '');
+          await c.query(f.sql);
+          await call(`/api/agent/fixes/${f.id}`, { ok: true, result: 'Done.' });
+          n++;
+        } catch (e) { await call(`/api/agent/fixes/${f.id}`, { ok: false, result: String(e.message || e).slice(0, 900) }); }
+        finally { if (c) await c.end().catch(() => {}); }
+        continue;
+      }
       if (!d?.fixUrl) { await call(`/api/agent/fixes/${f.id}`, { ok: false, result: `This agent has no fix login for ${f.target}. Add "fixUrl" to that database in hex-agent.json, or run it by hand.` }); continue; }
       const client = new pg.Client({ connectionString: d.fixUrl, connectionTimeoutMillis: 10000, application_name: 'Hex fix' });
       try {

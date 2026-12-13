@@ -33,7 +33,7 @@ const KEY = ['db_load', 'response_ms', 'connections', 'connections_pct', 'tps', 
 
 const publicTarget = (t) => ({ id: t.id, name: t.name, engine: t.engine, mode: t.mode, host: t.host, port: t.port, dbname: t.dbname, username: t.username, ssl: t.ssl,
   hasPassword: !!t.secret, interval: t.interval_sec, enabled: t.enabled, state: t.state, lastPoll: t.last_poll, lastOk: t.last_ok, lastError: t.last_error, took: t.took_ms,
-  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null });
+  estateId: t.estate_id, createdAt: t.created_at, sample: t.mode === 'sample', storageLimitGb: t.options?.storageLimitGb ?? null, agentId: t.agent_id ?? null, agentName: t.agent_name ?? undefined, fixUsername: t.fix_username || '', ownerGroup: t.owner_group ?? null, extra: t.options?.extra || {} });
 
 /** Latest reading of each metric for some targets: { [targetId]: { metric: value } } */
 async function latest(ids) {
@@ -102,12 +102,13 @@ const targetBody = z.object({
   port: z.coerce.number().int().min(1).max(65535).nullable().optional(),
   dbname: z.string().trim().max(200).default(''),
   username: z.string().trim().max(200).default(''),
-  password: z.string().max(1000).optional(),
+  password: z.string().max(8000).optional(), // Snowflake: a private key (PEM)
   ssl: z.enum(['disable', 'prefer', 'require', 'verify']).default('prefer'),
   interval: z.coerce.number().int().min(15).max(3600).default(60),
   enabled: z.boolean().default(true),
   storageLimitGb: z.coerce.number().positive().max(1e6).nullable().optional(),
   agentId: z.coerce.number().int().positive().nullable().optional(),
+  extra: z.record(z.string().max(300)).default({}), // engine-specific settings (MongoDB auth database, Snowflake warehouse…)
 });
 const ruleBody = z.object({
   name: z.string().trim().min(1).max(120),
@@ -178,7 +179,7 @@ export default async function monitorRoutes(app) {
 
   app.get('/api/monitor/targets/:id/detail/:kind', { preHandler: member }, async (req) => {
     const kind = req.params.kind;
-    if (!['sessions', 'locks', 'queries', 'replication', 'backups'].includes(kind)) throw notFound();
+    if (!['sessions', 'locks', 'queries', 'replication', 'backups', 'engine'].includes(kind)) throw notFound();
     if (['sessions', 'locks', 'queries'].includes(kind)) await analyst(req);
     const s = await one('SELECT data, at FROM mon_snapshots WHERE target_id = $1 AND kind = $2', [Number(req.params.id) || 0, kind]);
     return { at: s?.at || null, data: s?.data || null };
@@ -189,7 +190,7 @@ export default async function monitorRoutes(app) {
     if (!COLLECTORS[b.engine]) throw badRequest(`Monitoring for ${ENGINES.find((e) => e.id === b.engine).name} is coming in a later release.`);
     let password = b.password;
     if (!password && b.id) password = await open((await one('SELECT secret FROM mon_targets WHERE id = $1', [b.id]))?.secret);
-    try { return await probe({ ...b, port: b.port || null }, password || ''); }
+    try { return await probe({ ...b, port: b.port || null, options: { extra: b.extra } }, password || ''); }
     catch (e) { return { ok: false, error: String(e.message || e) }; }
   });
 
@@ -197,7 +198,7 @@ export default async function monitorRoutes(app) {
     const b = parse(targetBody, req.body);
     const t = await one(`INSERT INTO mon_targets (name, estate_id, engine, mode, host, port, dbname, username, secret, ssl, interval_sec, enabled, created_by, options)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
-      [b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, await seal(b.password), b.ssl, b.interval, b.enabled, req.user.id, JSON.stringify({ storageLimitGb: b.storageLimitGb || null })]);
+      [b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, await seal(b.password), b.ssl, b.interval, b.enabled, req.user.id, JSON.stringify({ storageLimitGb: b.storageLimitGb || null, extra: b.extra })]);
     if (b.mode === 'agent') await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [t.id, b.agentId || null]);
     await logActivity(req, 'Hex', 'Started monitoring a database', b.name, { engine: b.engine, host: b.host });
     if (t.enabled && t.mode === 'direct' && COLLECTORS[t.engine]) await poll(t.id).catch(() => {});
@@ -212,7 +213,7 @@ export default async function monitorRoutes(app) {
     const secret = b.password ? await seal(b.password) : old.secret;
     await q(`UPDATE mon_targets SET name = $2, estate_id = $3, engine = $4, mode = $5, host = $6, port = $7, dbname = $8, username = $9, secret = $10, ssl = $11,
       interval_sec = $12, enabled = $13, state = CASE WHEN $13 THEN state ELSE 'unknown' END, options = options || $14::jsonb WHERE id = $1`,
-      [id, b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, secret, b.ssl, b.interval, b.enabled, JSON.stringify({ storageLimitGb: b.storageLimitGb || null })]);
+      [id, b.name, b.estateId || null, b.engine, b.mode, b.host, b.port || null, b.dbname, b.username, secret, b.ssl, b.interval, b.enabled, JSON.stringify({ storageLimitGb: b.storageLimitGb || null, extra: b.extra })]);
     await q('UPDATE mon_targets SET agent_id = $2 WHERE id = $1', [id, b.mode === 'agent' ? b.agentId || null : null]);
     await logActivity(req, 'Hex', b.enabled === old.enabled ? 'Changed a monitored database' : b.enabled ? 'Resumed monitoring a database' : 'Paused monitoring a database', b.name);
     return publicTarget(await one('SELECT * FROM mon_targets WHERE id = $1', [id]));

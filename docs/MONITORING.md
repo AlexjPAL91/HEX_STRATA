@@ -2,9 +2,13 @@
 
 Hex connects to each monitored database with a read-only login, checks it on its own interval (15 seconds to an hour), keeps every reading, and opens an incident when a reading crosses an alert rule for long enough. Incidents close by themselves when things are back to normal, or a DBA resolves them.
 
-**Ready now:** PostgreSQL 10 and later, including Azure Database for PostgreSQL, Amazon RDS and Aurora, Google Cloud SQL and Neon.
-**Also ready:** the **Hex agent**, for PostgreSQL databases Hex can't reach directly. It also measures the database server and reads the database logs.
-**Next:** SQL Server / Azure SQL, Oracle, MySQL, MongoDB and Snowflake. They can already be added under Monitored databases; Hex starts checking them once their collector ships.
+**Engines:** PostgreSQL, SQL Server and Azure SQL, Oracle, MySQL and MariaDB, MongoDB (including Atlas) and Snowflake. Each can be checked directly by Hex or through a **Hex agent** inside your network. The agent also measures the database server and reads PostgreSQL's logs.
+
+| Engine | Tested against |
+|---|---|
+| PostgreSQL | A real PostgreSQL 16 server, directly and through the agent |
+| MySQL / MariaDB | A real MariaDB 10.11 server, directly and through the agent, fixes included |
+| SQL Server, Oracle, MongoDB, Snowflake | Stand-ins that answer each query the way the real system views and APIs do. Their servers couldn't run in the build environment, so try each against a real database before relying on it. |
 
 ## Where things are
 Hex has six workspaces along the top:
@@ -215,6 +219,21 @@ The silver hexagon in the top bar opens **Dex**, Hex's assistant. Ask in plain w
 
 The password is encrypted with AES-256-GCM using `MONITOR_KEY` and is never sent back to the browser. Set `MONITOR_KEY` before adding databases (the Render blueprint generates one). Without it, Hex makes a key and stores it in its own database, and Admin shows a warning. If the key changes, enter each database's password again.
 
+## Other engines
+Hex shows each engine's setup script under **Monitored databases** once you choose the engine. The login is read-only everywhere.
+
+| Engine | Connect with | What's specific to it |
+|---|---|---|
+| SQL Server / Azure SQL | Host, port 1433, database, a SQL login. Azure SQL Database: the database's own user. | Batch requests a second, page life expectancy, transaction log used, Azure CPU against the service tier, Always On and geo-replication lag, backups from `msdb` (last full, differential and log, and the last 12), the database files, and SQL Server's own missing-index suggestions in Tuning. |
+| Oracle | Host, port 1521, the **service name** as the database. Runs in thin mode: no Oracle client to install. | Tablespaces (counting autoextend), Data Guard apply and transport lag on a standby, RMAN history and the recovery area. Load is sampled from `v$session`, so no Diagnostics Pack licence is needed. |
+| MySQL / MariaDB | Host, port 3306, database, login. | Questions a second, slow queries, temp tables on disk, top queries from `performance_schema` (MariaDB: turn it on), replica lag, the binary log. MySQL records no backups itself. |
+| MongoDB | One or more hosts (`*.mongodb.net` uses SRV), the auth database and replica set under the extra settings. | Operations a second, WiredTiger cache, queued operations, replica set lag, top operations from the profiler (turn it on for slow operations). |
+| Snowflake | The account identifier as the host, the user, its **private key** (key-pair sign-in) as the password, and a warehouse and role. | Warehouses with running and queued queries on every check; query history, credits and storage every 15 minutes. Only those reads use the warehouse, so a dedicated X-Small with 60-second auto-suspend runs about 4 minutes an hour. |
+
+Each engine has its own starter alert rules (migration `008_engines.sql`), for example log over 90% full and no full backup in 26 hours on SQL Server, tablespaces over 90% and 97% on Oracle, and queued queries on Snowflake. The database page shows the charts each engine reports, its own panels (database files, tablespaces, warehouses) and its backups.
+
+**Fixes** use each engine's own SQL: `KILL` and `UPDATE STATISTICS` on SQL Server; `KILL QUERY`, `ANALYZE TABLE` and online `ALTER TABLE … ADD INDEX` on MySQL; `ALTER SYSTEM KILL SESSION 'sid,serial'` and `DBMS_STATS` on Oracle. Hex doesn't run fixes on MongoDB or Snowflake. **Connecting** gives up after 20 seconds (`HEX_CONNECT_TIMEOUT_MS`), so a wrong port or a firewall that drops packets can't hold up a check.
+
 ## What Hex measures (PostgreSQL)
 | Metric | Source |
 |---|---|
@@ -237,7 +256,7 @@ Today, opened critical and warning incidents, and cleared critical incidents, go
 
 ## Code
 - `server/src/monitor/index.js`: engines, the metric catalog, `poll`, `record`, `evaluate` (rules → incidents), the scheduler `tick` and `cleanUp`.
-- `server/src/monitor/collectors/postgres.js`: the PostgreSQL collector and its setup script. Each new engine adds a collector with the same `connect`, `collect` and `setupSql` exports.
+- `server/src/monitor/collectors/`: one collector per engine (`postgres.js`, `sqlserver.js`, `oracle.js`, `mysql.js`, `mongodb.js`, `snowflake.js`) and the shared helpers in `common.js`. Each has `connect`, `collect` and `setupSql`, and loads its driver on first use. The agent keeps identical copies in `agent/src/collectors/`; a test fails if they differ.
 - `server/src/monitor/routes.js`: `/api/monitor/*`.
 - `server/src/monitor/secrets.js`: password encryption.
 - `server/src/monitor/channels.js`: where incident news goes.
@@ -247,4 +266,4 @@ Today, opened critical and warning incidents, and cleared critical incidents, go
 - `server/src/modules/generated/hex/migrations/003_insights.sql`: load samples, baselines, problems, query history and the anomaly rules.
 - `server/src/monitor/agents.js`: the agent API (`/api/agent/*`), agent admin, host readings and logs. `agent/`: the agent itself.
 - Wave 4 and after: `governance.js` (drift, security, deadlocks from logs), `tuning.js` (index advisor, plans, vacuum, waits), `rollups.js`, `automate.js` (routing, runbooks, fixes, digests, write-ups), `wave4-routes.js`, `sample-wave4.js`; `server/src/dex/chat.js` (Teams and Slack); migration `007_wave4.sql`. Web: `pages/hex/Dashboards.jsx`, `Tuning.jsx`, `Govern.jsx`, `Automate.jsx`, `Configure.jsx`.
-- Tests: `server/test/04-monitor.test.js`, `05-insights.test.js`, `06-sample.test.js`, `07-agent.test.js` (the real agent end to end against a real PostgreSQL, fixes included), `08-dex.test.js` and `09-wave4.test.js`. The test database monitors itself through a real `hex_monitor` login.
+- Tests: `server/test/04-monitor.test.js`, `05-insights.test.js`, `06-sample.test.js`, `07-agent.test.js` (the real agent end to end against a real PostgreSQL, fixes included), `08-dex.test.js`, `09-wave4.test.js` and `10-engines.test.js` (the other engines; the MySQL part runs when a MySQL or MariaDB server is at `MYSQL_TEST_HOST`, with logins `hex_monitor` and `hex_fix`). The test database monitors itself through a real `hex_monitor` login.

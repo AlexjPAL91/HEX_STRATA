@@ -5,8 +5,22 @@
   "description": "Hex agent: checks databases inside your network for Hex by Strata, measures the host and reads the database logs",
   "type": "module",
   "main": "src/agent.js",
-  "bin": { "hex-agent": "src/index.js" },
-  "scripts": { "start": "node src/index.js" },
-  "dependencies": { "pg": "8.13.3" },
-  "engines": { "node": ">=20" }
+  "bin": {
+    "hex-agent": "src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "pg": "8.13.3"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "optionalDependencies": {
+    "mssql": "^11.0.3",
+    "oracledb": "^6.10.0",
+    "mysql2": "^3.26.6",
+    "mongodb": "^6.22.0"
+  }
 }
