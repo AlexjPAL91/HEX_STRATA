@@ -5,7 +5,7 @@ import { Hero, Card, DataTable, useLoad, Notice, Bars, Field } from '../componen
 import { money, date } from '../format.js';
 
 /** Any page defined by a dataset: hero, the table, and a chart when the page asks for one. */
-export default function DatasetPage({ area, page, pageId }) {
+export default function DatasetPage({ area, page, pageId, heroExtra = null }) {
   const [data, reload, err] = useLoad(() => api.get(`/api/datasets/${page.dataset}`), [page.dataset]);
   const nav = useNavigate();
   const [form, setForm] = useState({}), [msg, setMsg] = useState(null), [adding, setAdding] = useState(false);
@@ -18,6 +18,7 @@ export default function DatasetPage({ area, page, pageId }) {
         {data?.canEdit && <button className={`btn ${data?.form ? '' : 'primary'}`} onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : 'Add a row'}</button>}
         {(page.actions || []).map((a) => <Link key={a.label} className="btn" to={a.to}>{a.label}</Link>)}
         <Link className="btn" to="/admin/rpt">Reports</Link>
+        {heroExtra}
       </Hero>
       <Notice kind="error">{err?.message}</Notice>
       <Notice kind={msg?.err ? 'error' : 'ok'}>{msg?.err || msg?.ok}</Notice>

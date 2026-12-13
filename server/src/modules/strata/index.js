@@ -230,6 +230,8 @@ export function extendStrata(m) {
   if (!m) return;
   m.pages = { ...m.pages,
     [m.landing]: { ...m.pages[m.landing], component: 'StrataBedrock' },
+    // the estate's databases as a table, cards or a size map (the dataset stays, so each row still opens its record)
+    ...(m.pages.dbEstate ? { dbEstate: { ...m.pages.dbEstate, component: 'StrataDatabases' } } : {}),
     dbHealth: { title: ['How the database', 'is doing'], sub: 'Hex’s own database right now: size, connections, every table with its rows, growth and last write.', component: 'StrataHealth' },
     dbSchema: { title: ['How the tables', 'fit together'], sub: 'Every table in a database, grouped by the area or schema that owns it, with its keys and the tables it links to. Drag to move around; select a table for its columns and links.', component: 'StrataMap' },
     dbChecks: { title: ['Data', 'checks'], sub: 'Problems in the data itself: duplicate IDs, records outside their workflow, failed imports, unsent email and failed jobs.', component: 'StrataChecks' },
