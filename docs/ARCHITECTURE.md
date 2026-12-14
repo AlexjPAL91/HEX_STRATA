@@ -25,6 +25,18 @@ Hex is a single Node.js service (Fastify 5) with PostgreSQL 16, serving a React 
 ## Appearance
 `modules/strata/look.js` keeps one JSON value in `app_settings` (key `look`): brand, estate map, table maps and dashboard. The web app loads it before sign-in (`web/src/look.js` → `applyTheme`), and the pages read it with `useLook()`. Each person's own light/dark and colour choice in Preferences wins over the default. See [APPEARANCE.md](APPEARANCE.md).
 
+## Monitoring
+Code in `server/src/monitor/`, mounted by `routes.js`. Migrations `modules/generated/hex/migrations/002…013`.
+
+- **Collectors** (`collectors/<engine>.js`, shared helpers in `common.js`): one per engine with the same shape (`connect`, `collect`). `extras.js` adds jobs, structure (hourly) and expiry dates; `synthetic.js` runs read-only checks; `discover.js` probes ports. The agent (`agent/`) carries byte-for-byte copies; a test fails if they drift.
+- **Scheduler** (`server/src/index.js`): a 15-second monitoring beat (`tick` in `monitor/index.js`: maintenance, synthetic and data checks, held alerts, escalation, then due databases four at a time), a 60-second report beat for hourly and daily jobs, and a separate 60-second heartbeat timer. Jobs are recorded in `jobs` and `job_runs`.
+- **Recording a check** (`record` in `monitor/index.js`): readings to `mon_points` (14 days by default, hourly roll-ups for a year), snapshots to `mon_snapshots`, then governance (drift, security), ops (log patterns, jobs, schema diff, expiry dates), SLO counts, then `evaluate`, which opens, updates and clears incidents against `mon_rules` (threshold, baseline and log rules), applies maintenance workflows and dependency holds, groups problems and sends alerts (`notify.js`, `channels.js`).
+- **Agents** (`agents.js`): call out only, `Authorization: Bearer hexa_…` (SHA-256 stored); `/api/agent/hello|report|host|logs|synthetics|discovery|fixes`.
+- **Secrets** (`secrets.js`): database passwords, channel keys, cloud accounts and the heartbeat address are sealed with AES-256-GCM under `MONITOR_KEY`, never sent back.
+- **Scope**: `spaces.js` limits every list and page to a person's team space, and to their own team when an admin restricts it.
+- **Dex** (`server/src/dex/`): tools that call Hex's own API as the person asking (`app.inject` with their cookie); built-in answers, or Claude when `ANTHROPIC_API_KEY` is set.
+- **Samples** (`sample*.js`): eight databases with history, a live simulator and a GTP story, loaded and removed as a set.
+
 ## Database
 Platform migrations in `server/migrations/` (001 to 008), then each module's own (`core`, `hex`). They run on start-up and only ever add.
 

@@ -6,14 +6,25 @@ Built from Axis's Hex module (Node 22, Fastify 5, PostgreSQL 16, React 18 with V
 
 ## Monitoring
 
-PostgreSQL is monitored today, directly or through a **Hex agent** (`agent/`) that also reads the server and the database logs. **Dex**, the assistant behind the silver hexagon, answers questions about the databases from live Hex data; set `ANTHROPIC_API_KEY` to have Claude write its answers. Also built: dashboards with a wall mode, a year of hourly history, config drift, security signals, tuning (index advisor, plan changes, deadlocks, vacuum and bloat, waits per query), runbooks, fixes that need a second person's approval, alert routing by owner, Dex's daily digest and incident write-ups, and Dex in Teams and Slack. SQL Server, Oracle, MySQL, MongoDB and Snowflake come next. See [docs/MONITORING.md](docs/MONITORING.md).
+Hex monitors **PostgreSQL, SQL Server / Azure SQL, Oracle, MySQL / MariaDB, MongoDB and Snowflake**, directly or through a **Hex agent** (`agent/`) inside networks Hex can't reach, which also reads the server and the database logs. Around the checks:
+
+- **Live monitoring** (cards, hexagons, fleet heatmap) with a hover panel per database, and each database's **Inteli-Board**: golden-signal charts, queries, sessions and locks, backups and replication, logs, and an *Items to check* list from everywhere Hex looks.
+- **Find it:** incidents and problems with likely root cause, learned baselines, topology, search and logs, saved searches and log rules, new-error alerts, dashboards with a wall mode, a year of hourly history.
+- **Fix it:** tuning (index advisor, plan changes, deadlocks, vacuum, waits per query), runbooks, fixes that a second DBA approves.
+- **Run the estate:** planned maintenance and freezes, SLOs, business services and status pages, scheduled jobs, synthetic checks, **data freshness and volume**, versions and support dates, dependencies, auto-discovery, **expiry dates** for certificates, keys and passwords.
+- **Tell people:** alert routing by owner, **on call and escalation**, Teams, Slack, PagerDuty, webhooks, email, text, calls and mobile push, the weekly report.
+- **Govern:** config drift, security signals, schema history, SOX and PCI compliance reports, cloud cost, team spaces.
+- **Hex itself:** a health page and a heartbeat to an outside service, so someone hears if Hex stops.
+- **Dex**, the assistant behind the silver hexagon, answers from live Hex data as the person asking; set `ANTHROPIC_API_KEY` to have Claude write its answers. Ctrl+K opens a command palette anywhere.
+
+See [docs/MONITORING.md](docs/MONITORING.md) and [docs/API.md](docs/API.md).
 
 ## Getting around
-All the navigation runs across the top, with no sidebar.
-- **Top bar:** the Hex logo (back to Bedrock, the home page), a tab for each **workspace** (Estate, Monitoring, Governance, Hex database, Admin), search, notifications and your menu (Preferences, Sign out).
-- **Second row:** the pages of the current workspace.
-- **Alert levels:** each workspace tab shows its level with an icon, a colour and a count. Red is needs action, amber is needs a look, green is all clear and grey is not set up. A coloured bar runs along the top of each tab. They refresh every 30 seconds and on every page change.
-- **Who sees what:** viewers don't see Hex database (its pages are for analysts and DBAs), and only admins see Admin.
+- **Top bar:** the Hex logo (back to Bedrock, the home page), a tab for each **workspace** (Estate, Monitoring, Governance, Hex database, Admin), Ctrl+K, search, notifications and your menu (your settings, sign out).
+- **Second row:** the pages of the current workspace on one line; the rest are under **More**.
+- **Admin and Your settings** use a side bar instead: section icons that open the full list, with a pin to keep it open.
+- **Alert levels:** each workspace tab shows its level with an icon, a colour and a count (red needs action, amber needs a look, green all clear, grey not set up), refreshed every 30 seconds.
+- **Who sees what:** viewers don't see Hex database, DBAs see Admin's monitoring setup, and only admins see the rest of Admin.
 
 ## What's in it
 - **Bedrock**: the home page. An estate map of every database in **Databases**, grouped by where it runs, coloured by status and sized by size, with pipelines between them, a details panel (backups, pipelines in and out, tables) and a comparison table. It grows as databases are added. Below it: figure tiles, what needs attention, where things stand, open work by place and the latest records.

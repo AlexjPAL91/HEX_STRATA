@@ -287,5 +287,48 @@ export const TOOLS = [
       return { data, text: lines.join('\n'), links: [{ label: `${f.t.name} tuning`, to: `/hex/tuning?db=${f.t.id}` }] };
     },
   },
+  {
+    name: 'on_call',
+    description: 'Who is on call now and next for each on-call schedule, until when, any cover, and the escalation steps for alerts nobody acknowledges.',
+    input_schema: { type: 'object', properties: {} },
+    async run(get) {
+      const r = await get('/api/oncall');
+      if (!r.ok) return { error: r.json?.error };
+      const O = r.json;
+      const when = (d) => new Date(d).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      const lines = O.schedules.length ? O.schedules.map((s) => `- **${s.name}:** ${s.now.name || 'nobody'}${s.now.override ? ' (covering)' : ''} until ${when(s.now.until)}, then ${s.now.nextName || '—'}.`) : ['No on-call schedules are set up.'];
+      for (const p of O.policies.filter((x) => x.enabled)) lines.push(`Escalation (${p.group || 'default'}, ${p.minSeverity === 'critical' ? 'critical' : 'warning and critical'}): ${p.steps.map((st) => `${st.afterMin ? `after ${st.afterMin} min` : 'at once'} ${st.label}`).join(', then ')}.`);
+      return { data: { schedules: O.schedules.map((s) => ({ name: s.name, now: s.now.name, until: s.now.until, next: s.now.nextName, cover: s.now.override })), policies: O.policies.map((p) => ({ for: p.group || 'default', steps: p.steps.map((x) => ({ afterMin: x.afterMin, to: x.label })) })) },
+        text: [`**On call:**`, ...lines].join('\n'), links: [{ label: 'On call', to: '/hex/oncall' }] };
+    },
+  },
+  {
+    name: 'expiry_dates',
+    description: 'Certificates, keys and passwords that expire soon or have expired: TLS and database certificates and login passwords Hex reads, and SFTP/PGP keys, secrets and licences entered by hand.',
+    input_schema: { type: 'object', properties: { days: { type: 'number', description: 'How far ahead (default 60)' } } },
+    async run(get, { days = 60 } = {}) {
+      const r = await get('/api/expiries');
+      if (!r.ok) return { error: r.json?.error };
+      const D = Math.min(400, Math.max(1, Number(days) || 60));
+      const soon = r.json.items.filter((x) => x.daysLeft <= D);
+      const lines = soon.length ? soon.slice(0, 10).map((x) => `- **${x.name}**${x.db ? ` (${x.db})` : ''}: ${x.daysLeft < 0 ? `expired ${-x.daysLeft} days ago` : x.daysLeft === 0 ? 'expires today' : `expires in ${x.daysLeft} days`}.`) : [`Nothing expires in the next ${D} days.`];
+      return { data: soon.map((x) => ({ name: x.name, kind: x.kind, database: x.db, daysLeft: x.daysLeft, expiresAt: x.expiresAt, team: x.team })), text: [`**Expiring in the next ${D} days:**`, ...lines].join('\n'), links: [{ label: 'Expiry dates', to: '/hex/expiries' }] };
+    },
+  },
+  {
+    name: 'items_to_check',
+    description: 'Everything to check on one database, most serious first, from its Inteli-Board: open alerts, storage, SLO budget, expiry dates, late or unusual data, failing checks and jobs, security, support dates, tuning, changes and planned maintenance. Also its team and who is on call.',
+    input_schema: { type: 'object', properties: { database: { type: 'string' } }, required: ['database'] },
+    async run(get, { database }) {
+      const f = await findDatabase(get, database); if (f.error) return { error: f.error };
+      const r = await get(`/api/monitor/targets/${f.t.id}/intel`);
+      if (!r.ok) return { error: r.json?.error };
+      const I = r.json, C = I.counts;
+      const lines = [`**${f.t.name}:** ${C.critical} critical, ${C.warning} warning, ${C.info} for information.${I.onCall ? ` On call: ${I.onCall.name}.` : ''}`];
+      for (const x of I.items.slice(0, 8)) lines.push(`- ${x.sev === 'critical' ? '**Critical**' : x.sev === 'warning' ? 'Warning' : 'Info'} · ${x.area}: ${x.title}`);
+      if (!I.items.length) lines.push('Nothing needs attention.');
+      return { data: { counts: C, items: I.items.map((x) => ({ severity: x.sev, area: x.area, title: x.title, detail: x.detail })), team: I.team, onCall: I.onCall?.name || null }, text: lines.join('\n'), links: [{ label: `${f.t.name} Inteli-Board`, to: `/hex/monDb/${f.t.id}` }] };
+    },
+  },
 ];
 export const TOOL = Object.fromEntries(TOOLS.map((t) => [t.name, t]));

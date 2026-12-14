@@ -8,6 +8,9 @@ export const dexConfig = () => ({ key: process.env.ANTHROPIC_API_KEY || '', mode
 export const dexMode = () => (dexConfig().key ? 'claude' : 'builtin');
 
 const INTENTS = [
+  ['items_to_check', /to check|check on|needs? (attention|looking at)|inteli|critical items|what should i (look|check)/i],
+  ['on_call', /on[- ]call|who('s| is) (on|covering)|rota|rotation|escalat|pag(e|ed|ing) (me|who)/i],
+  ['expiry_dates', /expir|certificate|\bcerts?\b|password (age|expir)|sftp key|pgp|renew/i],
   ['maintenance', /maintenance|planned|scheduled (work|change)|change window|patch(ing)?\b|freeze|upgrade|this weekend|outage window/i],
   ['security_signals', /security|superuser|privilege|failed (sign|log)|sign-?ins? fail|suspicious|intrus/i],
   ['config_drift', /drift|settings? (differ|compare)|configuration|config(?! change)/i],
@@ -20,7 +23,7 @@ const INTENTS = [
   ['open_problems', /problem|wrong|issue|broken|root cause|why\b|incident|alert|fire|trouble/i],
   ['estate_overview', /status|health|how('s| is| are)|overview|summary|everything|estate|fleet|all (the )?databases|anything/i],
 ];
-const HELP = 'I can tell you **how everything is doing**, **what’s wrong and why**, **which queries got slower**, **what changed** (deploys, restarts, incidents), **when storage runs out**, **what each Hex agent does**, **what’s in a database’s log**, **how to tune a database** (indexes, vacuum, plan changes, deadlocks), **security signals**, **config drift** and **planned maintenance and freezes**. Name a database to focus on it.';
+const HELP = 'I can tell you **how everything is doing**, **what’s wrong and why**, **which queries got slower**, **what changed** (deploys, restarts, incidents), **when storage runs out**, **what each Hex agent does**, **what’s in a database’s log**, **how to tune a database** (indexes, vacuum, plan changes, deadlocks), **security signals**, **config drift** and **planned maintenance and freezes**, **who’s on call**, **what’s expiring** and **everything to check on a database**. Name a database to focus on it.';
 
 /** Built-in answer: pick tools from the words, run them, join their summaries. */
 export async function builtin(get, message, context = {}) {
@@ -36,6 +39,7 @@ export async function builtin(get, message, context = {}) {
   // a question about one database leads with that database
   if (db && (picks.includes('estate_overview') || /\b(how|is|status)\b/i.test(message)) && !picks.includes('database_summary')) picks = ['database_summary', ...picks.filter((p) => p !== 'estate_overview')];
   if (picks.includes('recent_logs') && !db) picks = picks.filter((p) => p !== 'recent_logs').concat(picks.length === 1 ? ['agents_status'] : []);
+  if (picks.includes('items_to_check') && !db) picks = picks.filter((p) => p !== 'items_to_check').concat(picks.length === 1 ? ['open_problems'] : []);
   if (picks.includes('tuning_advice') && !db) return { text: 'Which database should I look at? For example “tune billing-pg” or “unused indexes on orders-prod”.', links: [{ label: 'Tuning', to: '/hex/tuning' }], tools: [] };
   picks = [...new Set(picks)].slice(0, 3);
   const parts = [], links = [], used = [];

@@ -249,3 +249,15 @@ test('items to check on one database gather alerts, expiry dates, data, jobs and
   assert.equal((await diego.call('GET', '/api/monitor/targets/999999/intel')).status, 404);
   await db.q('DELETE FROM mon_targets WHERE id = $1', [t.id]);
 });
+
+test('Dex answers who is on call, what is expiring, and what to check on a database', async () => {
+  const ask = async (m) => (await priya.call('POST', '/api/dex/ask', { message: m })).json.message;
+  const a = await ask('who is on call right now?');
+  assert.ok(a.tools.includes('on_call'), JSON.stringify(a.tools)); assert.match(a.text, /On call/);
+  const b = await ask('which certificates expire soon?');
+  assert.ok(b.tools.includes('expiry_dates')); assert.match(b.text, /Expiring/);
+  const t = await mk('dex-intel-db');
+  const c = await ask('what should I check on dex-intel-db?');
+  assert.ok(c.tools.includes('items_to_check'), JSON.stringify(c.tools)); assert.match(c.text, /dex-intel-db/);
+  await db.q('DELETE FROM mon_targets WHERE id = $1', [t.id]);
+});
