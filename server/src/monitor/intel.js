@@ -35,6 +35,14 @@ export async function itemsFor(targetId, { role = 'viewer', now = new Date() } =
       `${Math.max(0, w[1].leftPct ?? 0).toFixed(0)}% of the error budget left${w[1].runsOutInDays ? `, runs out in about ${days(w[1].runsOutInDays)}` : ''}`, '/hex/slo');
   }
 
+  // keys on this database's pipelines and links that need attention (expiry is already in Expiry dates)
+  try {
+    const { keysFor } = await import('./keyring.js');
+    for (const k of (await keysFor(null, now)).filter((x) => x.targetId === t.id && !x.retiredAt)) {
+      const c = k.checks.find((x) => (x.level === 'critical' || x.level === 'warning') && !/^Expire/.test(x.text));
+      if (c) add(c.level, 'Keys', `${k.name}: ${c.text.split('. ')[0]}`, c.text, `/hex/keyring?key=${k.id}`, k.observed?.at || null);
+    }
+  } catch { /* the Keyring isn't there yet */ }
   // expiry dates
   for (const e of await many('SELECT * FROM mon_expiries WHERE target_id = $1 AND expires_at < $2::timestamptz + make_interval(days => warn_days) ORDER BY expires_at', [t.id, now])) {
     const d = Math.ceil((new Date(e.expires_at) - now) / DAY);

@@ -32,6 +32,7 @@ if (config.schedulerEnabled) {
   await registerJob('Plan watch', 'Re-plans the busiest queries on each database and notes plans that changed', 'Hourly', 3600);
   await registerJob('Dex daily digests', 'Sends each person who asked for one their morning digest', 'Hourly', 3600);
   await registerJob('Weekly report', 'Saves last week’s report on Monday morning and sends it to everyone who asked', 'Hourly, sends Mondays after 7 AM', 3600);
+  await registerJob('Server key checks', 'Once a day, asks each SFTP server watched from Hex for its SSH key and warns if it differs from the one in the Keyring', 'Hourly', 3600);
   await registerJob('Expiry dates', 'Warns people 30, 14, 7 and 1 days before a certificate, key or password expires, and on the day', 'Hourly', 3600);
   await registerJob('Heartbeat', 'Tells an outside monitoring service every minute that Hex is alive and checking, so someone hears if Hex itself stops', 'Every 60 s', 60);
   await registerJob('Dex incident write-ups', 'Drafts a write-up for each problem that has just been resolved', 'Hourly', 3600);
@@ -52,6 +53,7 @@ if (config.schedulerEnabled) {
     await runJob('Plan watch', async () => `${await watchPlans((m) => app.log.warn(m))} plans changed`);
     await runJob('Dex daily digests', async () => `${await digestsDue(app)} digests sent`);
     await runJob('Dex incident write-ups', async () => `${await writeupsDue()} write-ups drafted`);
+    await runJob('Server key checks', async () => { const n = await (await import('./monitor/keyring.js')).hostKeyTick(); return n ? `${n} servers checked` : 'Nothing due'; });
     await runJob('Expiry dates', async () => { const n = await (await import('./monitor/reliability.js')).expiryTick(); return n ? `${n} warnings sent` : 'Nothing due'; });
     await runJob('Weekly report', async () => { const n = await (await import('./monitor/report.js')).weeklyDue(); return n ? `Sent to ${n} people` : 'Nothing due'; });
   };

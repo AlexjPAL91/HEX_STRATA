@@ -360,6 +360,7 @@ export default async function monitorRoutes(app) {
   await (await import('./oncall.js')).default(app, { member, analyst, dba });
   await (await import('./reliability.js')).default(app, { member, analyst, dba });
   await (await import('./intel.js')).default(app, { member, analyst, dba });
+  await (await import('./keyring.js')).default(app, { member, analyst, dba });
   await (await import('./estate.js')).default(app, { member, analyst, dba });
   await (await import('./govern.js')).default(app, { member, analyst, dba });
   await (await import('./spaces.js')).default(app, { member, analyst, dba });

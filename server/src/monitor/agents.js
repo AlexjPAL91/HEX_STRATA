@@ -163,6 +163,16 @@ export async function agentApi(app) {
     return { ok: true };
   });
 
+  // server host keys (SFTP servers) this agent watches from inside its network; it reports the public key it was shown
+  app.post('/api/agent/hostkeys', pre, async (req) => ({ keys: await (await import('./keyring.js')).hostKeysForAgent(req.agent.id) }));
+  app.post('/api/agent/hostkeys/:id', pre, async (req) => {
+    const b = parse(z.object({ key: z.string().max(4000).nullable().optional(), error: z.string().max(300).nullable().optional() }), req.body);
+    const r = await (await import('./keyring.js')).agentObserved(req.agent.id, Number(req.params.id) || 0, b);
+    await bump(req.agent.id, 'hostKeys');
+    if (r.state === 'mismatch') await activity(req.agent.id, 'hostkeys', `A server showed a different SSH key from the one in the Keyring`);
+    return r;
+  });
+
   // network discovery scans assigned to this agent, run inside its network
   app.post('/api/agent/discovery', pre, async (req) => {
     const rows = await many("UPDATE mon_discovery_scans SET status = 'running', started_at = now() WHERE agent_id = $1 AND status = 'queued' AND kind = 'network' RETURNING id, name, cidrs, ports", [req.agent.id]);

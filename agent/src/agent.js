@@ -14,6 +14,21 @@ import { extras } from './collectors/extras.js';
 import { runCheck } from './collectors/synthetic.js';
 import { scan } from './collectors/discover.js';
 
+/** Ask an SSH server for its host key without signing in (needs the optional ssh2 package). */
+async function hostKeyOf(host, port = 22, timeoutMs = 10000) {
+  let ssh2;
+  try { ssh2 = (await import('ssh2')).default; } catch { return { error: 'This agent can’t check server keys: install the optional ssh2 package (npm install ssh2).' }; }
+  return new Promise((resolve) => {
+    const c = new ssh2.Client();
+    let done = false, seen = null;
+    const finish = (r) => { if (done) return; done = true; try { c.end(); } catch { /* closed */ } resolve(r); };
+    c.on('error', (e) => finish(seen ? { key: seen } : { error: e.message }));
+    c.connect({ host, port, username: 'hex-host-key-check', readyTimeout: timeoutMs, tryKeyboard: false,
+      hostVerifier: (key) => { const n = key.readUInt32BE(0); seen = `${key.subarray(4, 4 + n).toString()} ${key.toString('base64')}`; setImmediate(() => finish({ key: seen })); return false; } });
+    setTimeout(() => finish({ error: `No answer from ${host}:${port} within ${timeoutMs / 1000} s.` }), timeoutMs + 500);
+  });
+}
+
 export const VERSION = '1.1.0';
 // the same collectors Hex uses; each engine's driver loads only when a database of that engine is checked
 const COLLECTORS = { postgres, sqlserver, oracle, mysql, mongodb, snowflake };
@@ -121,6 +136,19 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
     return n;
   }
 
+  /** SFTP servers whose SSH key Hex wants checked from here. Only the server's public key is sent back; nothing signs in. */
+  async function runHostKeys() {
+    const r = await call('/api/agent/hostkeys', {});
+    let n = 0;
+    for (const k of r.keys || []) {
+      let out;
+      try { out = await hostKeyOf(k.host, k.port); } catch (e) { out = { error: String(e.message || e).slice(0, 300) }; }
+      await call(`/api/agent/hostkeys/${k.id}`, out);
+      n++;
+    }
+    return n;
+  }
+
   /** Discovery scans Hex queued for this agent: run inside this network, one at a time. */
   async function runDiscovery() {
     if (state.scanning) return 0;
@@ -202,6 +230,7 @@ export function createAgent(cfg, { log = console.log, fetchFn = globalThis.fetch
     await checkDatabases();
     try { await runFixes(); } catch (e) { log(`couldn’t check for fixes: ${e.message}`); }
     try { await runSynthetics(); } catch (e) { log(`couldn’t run synthetic checks: ${e.message}`); }
+    try { await runHostKeys(); } catch (e) { log(`couldn’t check server keys: ${e.message}`); }
     runDiscovery().catch((e) => log(`couldn’t run discovery: ${e.message}`)); // can take minutes; the round doesn't wait
     try { await sendHost(); } catch (e) { log(`couldn’t send host readings: ${e.message}`); }
     try { await sendLogs(); } catch (e) { log(`couldn’t send log lines: ${e.message}`); }

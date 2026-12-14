@@ -10,6 +10,7 @@ export const dexMode = () => (dexConfig().key ? 'claude' : 'builtin');
 const INTENTS = [
   ['items_to_check', /to check|check on|needs? (attention|looking at)|inteli|critical items|what should i (look|check)/i],
   ['on_call', /on[- ]call|who('s| is) (on|covering)|rota|rotation|escalat|pag(e|ed|ing) (me|who)/i],
+  ['keyring', /keyring|\bkeys?\b.*(sftp|pgp|ssh|server|rotat|pipeline)|(sftp|pgp|ssh|host) keys?|fingerprint|rotat(e|ion) (the )?keys?/i],
   ['expiry_dates', /expir|certificate|\bcerts?\b|password (age|expir)|sftp key|pgp|renew/i],
   ['maintenance', /maintenance|planned|scheduled (work|change)|change window|patch(ing)?\b|freeze|upgrade|this weekend|outage window/i],
   ['security_signals', /security|superuser|privilege|failed (sign|log)|sign-?ins? fail|suspicious|intrus/i],
@@ -23,7 +24,7 @@ const INTENTS = [
   ['open_problems', /problem|wrong|issue|broken|root cause|why\b|incident|alert|fire|trouble/i],
   ['estate_overview', /status|health|how('s| is| are)|overview|summary|everything|estate|fleet|all (the )?databases|anything/i],
 ];
-const HELP = 'I can tell you **how everything is doing**, **what’s wrong and why**, **which queries got slower**, **what changed** (deploys, restarts, incidents), **when storage runs out**, **what each Hex agent does**, **what’s in a database’s log**, **how to tune a database** (indexes, vacuum, plan changes, deadlocks), **security signals**, **config drift** and **planned maintenance and freezes**, **who’s on call**, **what’s expiring** and **everything to check on a database**. Name a database to focus on it.';
+const HELP = 'I can tell you **how everything is doing**, **what’s wrong and why**, **which queries got slower**, **what changed** (deploys, restarts, incidents), **when storage runs out**, **what each Hex agent does**, **what’s in a database’s log**, **how to tune a database** (indexes, vacuum, plan changes, deadlocks), **security signals**, **config drift** and **planned maintenance and freezes**, **who’s on call**, **what’s expiring**, **the keys your pipelines depend on** and **everything to check on a database**. Name a database to focus on it.';
 
 /** Built-in answer: pick tools from the words, run them, join their summaries. */
 export async function builtin(get, message, context = {}) {

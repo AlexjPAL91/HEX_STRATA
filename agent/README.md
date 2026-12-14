@@ -58,6 +58,7 @@ node src/index.js /etc/hex-agent.json
 
 - **`target`** is the database's name in Hex.
 - **`syntheticOnly`** (optional): `true` for a database this agent only runs synthetic checks against, from its own site (another agent, or Hex, checks it otherwise). It needs the same connection details.
+- **Server keys** need the optional `ssh2` package (installed with the agent unless optional packages are skipped). When the Keyring asks this agent to watch an SFTP server, the agent asks the server for its SSH host key once a day, without signing in, and sends back only that public key.
 - **Jobs, structure and discovery** need nothing extra: the agent reads SQL Agent, pg_cron or Oracle Scheduler jobs and the database's structure with the monitoring login, and runs discovery scans Hex queues for it. Hourly it also reads what expires (the server's TLS certificate, SQL Server certificates and login password expiry, PostgreSQL VALID UNTIL, Oracle and MySQL password expiry) and sends the dates, never anything secret. For SQL Server login expiry the monitoring login needs VIEW ANY DEFINITION.
 - **`fixUrl`** (optional): a second login allowed to make changes, used only for fixes a DBA approved in Hex (cancel a query, vacuum, create an index…). Without it, approved fixes are left for someone to run by hand.
 - **`url`** is the connection string, for PostgreSQL. Write `env:NAME` instead to read it from an environment variable.

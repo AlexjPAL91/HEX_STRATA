@@ -278,6 +278,7 @@ export function extendStrata(m) {
     freshness: { title: ['Data', 'freshness'], sub: 'Is the data there when it should be? A freshness check says when data is due (prior-day statements by 6:00 AM, say); a volume check notices when far fewer rows arrive than the same weekday and hour usually has.', component: 'MonitorFreshness' },
     oncall: { title: ['On', 'call'], sub: 'Who is on call now and next, the rotation for the next four weeks, and how an alert nobody acknowledges moves up: from whoever is on call to the next person, then a lead or a team.', component: 'MonitorOnCall' },
     expiries: { title: ['Expiry', 'dates'], sub: 'Certificates, keys and passwords that stop things working when they lapse. Hex reads TLS and database certificates and login passwords from each database; add SFTP and PGP keys, API secrets and licences by hand. Warnings go out 30, 14, 7 and 1 days before.', component: 'MonitorExpiries' },
+    keyring: { title: ['The', 'Keyring'], sub: 'The SSH, PGP and certificate keys and API secrets your pipelines depend on: what each protects, where its private half is kept, when it expires or is due for rotation, and whether the SFTP servers still show the key on record. Only public keys and fingerprints are kept here, never private keys.', component: 'MonitorKeyring' },
     hexHealth: { title: ['Hex', 'health'], sub: 'Is Hex itself working? Its scheduler, checks done and overdue, background jobs, alert deliveries and its heartbeat to an outside service, so someone hears if Hex stops.', component: 'MonitorHexHealth' },
     monTargets: { title: ['Monitored', 'databases'], sub: 'The databases Hex connects to, how, and how often. Use a read-only monitoring login; the password is encrypted and never shown again.', component: 'MonitorTargets' },
   });
@@ -285,7 +286,7 @@ export function extendStrata(m) {
   nav.splice(1, 0, ['THIS APP’S DATABASE', [['dbHealth', 'Database health'], ['dbSchema', 'Table map'], ['dbChecks', 'Data checks'], ['dbJobs', 'Jobs and change log']]]);
   nav.splice(1, 0, ['MONITORING', [['monitor', 'Live monitoring'], ['search', 'Search and logs'], ['dashboards', 'Dashboards'], ['problems', 'Problems'], ['incidents', 'Incidents'], ['oncall', 'On call'], ['slo', 'SLOs'], ['weekly', 'Weekly report'], ['statusPage', 'Status pages'], ['topology', 'Topology'], ['tuning', 'Tuning'], ['fixes', 'Fixes']]]);
   const est = nav.find(([g]) => g === 'ESTATE');
-  if (est) est[1].push(['maint', 'Maintenance'], ['services', 'Services and availability'], ['jobs', 'Scheduled jobs'], ['synthetics', 'Synthetic checks'], ['freshness', 'Data freshness'], ['expiries', 'Expiry dates'], ['versions', 'Versions and support'], ['dependencies', 'Dependencies']);
+  if (est) est[1].push(['maint', 'Maintenance'], ['services', 'Services and availability'], ['jobs', 'Scheduled jobs'], ['synthetics', 'Synthetic checks'], ['freshness', 'Data freshness'], ['expiries', 'Expiry dates'], ['keyring', 'Keyring'], ['versions', 'Versions and support'], ['dependencies', 'Dependencies']);
   const gov = nav.find(([g]) => g === 'GOVERNANCE');
   if (gov) gov[1].push(['drift', 'Config drift'], ['security', 'Security signals'], ['schema', 'Schema history'], ['compliance', 'Compliance reports'], ['costs', 'Cloud cost']);
   // the Admin tab (admins and DBAs) and the Configure tab (everyone's own settings)

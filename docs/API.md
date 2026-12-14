@@ -186,6 +186,16 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 - `GET /api/push/key`, `POST /api/push/subscribe`, `DELETE /api/push/devices/:id`, `PUT /api/push/settings` `{ min }`, `POST /api/push/test`. `POST /api/push/ack` `{ token }` (from the notification; no session).
 - `GET /api/spaces`, `PUT /api/me/space` `{ space }`, `PUT /api/spaces/:id` `{ restricted, colour, about }` (admins).
 
+## The Keyring
+- `GET /api/keyring`: every key with its checks, state (`critical`, `warning`, `info`, `ok`, `retired`), next due date and last server-key check; with the pipelines, teams, databases and places to watch server keys from.
+- `GET /api/keyring/map`: the pipelines as links (`from`, `to`, `how`, `status`, `keys`) and the keys not on a pipeline.
+- `GET /api/keyring/:id/events`: the key's history.
+- `POST /api/keyring/read` (analysts and DBAs): reads a pasted public key without storing it. Private keys get a 400.
+- `POST /api/keyring` (analysts and DBAs): `{ kind: ssh_user|ssh_host|pgp|x509|api_secret, name, text?, fingerprint? (API secrets only), purpose, counterparty, keptIn, runbook, notes, targetId, pipeId, ownerGroup, expiresAt, rotateDays, rotatedAt, warnDays, host, port, checkFrom: hex|agent:<id> }`.
+- `PUT /api/keyring/:id`: the details (the key itself changes only by rotating). `POST /api/keyring/:id/rotate` `{ text | fingerprint, note, expiresAt }`. `POST /api/keyring/:id/retire` `{ why }`.
+- `POST /api/keyring/:id/check` (DBAs): checks a server key now (from Hex at once, or on the agent's next round). `POST /api/keyring/:id/accept` (DBAs) `{ why }`: the key the server now shows becomes the recorded one.
+- Agents: `POST /api/agent/hostkeys` lists the server keys to check now; `POST /api/agent/hostkeys/:id` `{ key }` or `{ error }` reports what the server showed.
+
 ## Reliability
 - `GET /api/hex/health` (DBAs): `{ state, problems, scheduler, checks, agents, jobs, deliveries, database, process, heartbeat }`. `PUT /api/hex/heartbeat` `{ url, failUrl }` (admins; https; sealed, never returned), `POST /api/hex/heartbeat/test`.
 - Data checks are synthetic checks with `kind: 'freshness' | 'volume'` and `options` (`{ due: 'HH:MM', days: [0-6], maxAgeMin, tz }` or `{ lowPct, highPct }`) on `POST /api/synthetics`. `GET /api/synthetics` gives each a `data` view (arrival per day, or hourly counts with the usual median); runs have a `state` (`ok`, `fail`, `late`, `off`).

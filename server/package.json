@@ -29,11 +29,13 @@
     "mssql": "^11.0.3",
     "mysql2": "^3.26.6",
     "nodemailer": "6.10.0",
+    "openpgp": "^6.3.3",
     "oracledb": "^6.10.0",
     "papaparse": "5.5.2",
     "pdf-lib": "1.17.1",
     "pdf-parse": "1.1.1",
     "pg": "8.13.3",
+    "ssh2": "^1.17.0",
     "web-push": "3.6.7",
     "zod": "3.24.2"
   },

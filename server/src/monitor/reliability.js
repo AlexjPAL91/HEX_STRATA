@@ -177,7 +177,7 @@ export default async function reliabilityRoutes(app, { member, analyst, dba }) {
   app.put('/api/expiries/:id', { preHandler: analyst }, async (req) => {
     const e = await one('SELECT * FROM mon_expiries WHERE id = $1', [Number(req.params.id) || 0]);
     if (!e) throw notFound();
-    if (e.source === 'found') {
+    if (e.source !== 'manual') {
       const b = parse(z.object({ warnDays: z.coerce.number().int().min(1).max(365), ownerGroup: z.string().uuid().nullable().optional() }), req.body);
       await q('UPDATE mon_expiries SET warn_days = $2, owner_group = $3 WHERE id = $1', [e.id, b.warnDays, b.ownerGroup || null]);
     } else {
@@ -189,7 +189,7 @@ export default async function reliabilityRoutes(app, { member, analyst, dba }) {
   });
   app.delete('/api/expiries/:id', { preHandler: analyst }, async (req) => {
     const e = await one("DELETE FROM mon_expiries WHERE id = $1 AND source = 'manual' RETURNING name", [Number(req.params.id) || 0]);
-    if (!e) throw badRequest('Only dates entered by hand can be removed; Hex keeps the ones it finds up to date.');
+    if (!e) throw badRequest('Only dates entered by hand can be removed here. Hex keeps the ones it finds up to date, and keys come and go in the Keyring.');
     return { ok: true };
   });
 

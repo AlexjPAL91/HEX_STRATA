@@ -316,6 +316,22 @@ export const TOOLS = [
     },
   },
   {
+    name: 'keyring',
+    description: 'The Keyring: SSH, PGP and certificate keys and API secrets that pipelines depend on (SFTP, PGP to Kyriba and banks). Which need attention: server keys that changed, weak or old algorithms, expiry or rotation due, keys used for two jobs. Never private keys.',
+    input_schema: { type: 'object', properties: { pipeline: { type: 'string', description: 'Only keys on pipelines whose name contains this (optional)' } } },
+    async run(get, { pipeline } = {}) {
+      const r = await get('/api/keyring');
+      if (!r.ok) return { error: r.json?.error };
+      let live = r.json.items.filter((k) => !k.retiredAt);
+      if (pipeline) live = live.filter((k) => (k.pipe || '').toLowerCase().includes(String(pipeline).toLowerCase()) || (k.purpose || '').toLowerCase().includes(String(pipeline).toLowerCase()));
+      const bad = live.filter((k) => k.state === 'critical' || k.state === 'warning');
+      const lines = [`**Keyring:** ${live.length} key${live.length === 1 ? '' : 's'}${pipeline ? ` on “${pipeline}”` : ''}, ${bad.length} needing attention.`];
+      for (const k of bad.slice(0, 8)) lines.push(`- ${k.state === 'critical' ? '**Critical**' : 'Warning'} · **${k.name}**${k.pipe ? ` (${k.pipe})` : ''}: ${k.checks[0].text}`);
+      if (!bad.length) lines.push('Nothing needs attention.');
+      return { data: live.map((k) => ({ name: k.name, kind: k.kind, algorithm: k.algorithm, bits: k.bits, fingerprint: k.fingerprint, pipeline: k.pipe, state: k.state, due: k.due, checks: k.checks.map((c) => c.text) })), text: lines.join('\n'), links: [{ label: 'Keyring', to: '/hex/keyring' }] };
+    },
+  },
+  {
     name: 'items_to_check',
     description: 'Everything to check on one database, most serious first, from its Inteli-Board: open alerts, storage, SLO budget, expiry dates, late or unusual data, failing checks and jobs, security, support dates, tuning, changes and planned maintenance. Also its team and who is on call.',
     input_schema: { type: 'object', properties: { database: { type: 'string' } }, required: ['database'] },

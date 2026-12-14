@@ -437,6 +437,8 @@ export async function loadSamples(log = () => {}) {
     await (await import('./sample-ops.js')).loadOps(targets, now, made);
     log('sample on-call, data checks and expiry dates');
     await (await import('./sample-reliability.js')).loadReliability(targets, now, made);
+    log('sample keys and pipelines');
+    await (await import('./sample-keyring.js')).loadKeyring(targets, now, made);
     await setState({ state: 'ready', at: new Date(), made });
     return { loaded: targets.length };
   } catch (e) {
@@ -481,6 +483,7 @@ async function sampleAgents(targets, now) {
 export async function removeSamples() {
   const st = await sampleState();
   const n = (await one("WITH d AS (DELETE FROM mon_targets WHERE mode = 'sample' RETURNING 1) SELECT count(*)::int AS n FROM d")).n;
+  await (await import('./sample-keyring.js')).removeKeyring();
   await q('DELETE FROM mon_agents WHERE sample');
   if (st.made?.estate?.length) await q('DELETE FROM str_dbestate WHERE id = ANY($1)', [st.made.estate]);
   if (st.made?.pipes?.length) await q('DELETE FROM str_dbpipes WHERE id = ANY($1)', [st.made.pipes]).catch(() => {});

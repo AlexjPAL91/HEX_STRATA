@@ -350,5 +350,6 @@ function PipeList({ list, me, pick }) {
     return <button key={p.id} type="button" onClick={() => pick(other)}>
       <span style={{ display: 'flex', width: '100%', gap: 8, alignItems: 'center' }}><span className="muted">{dir}</span><span style={{ fontWeight: 600, flex: 1 }}>{other.replace(/^ext:/, '')}</span><span className={`pill ${p.tone === 'bad' ? 'bad' : p.tone === 'warn' ? 'warn' : 'good'}`} style={{ fontSize: 11 }}>{p.status}</span></span>
       <span className="muted" style={{ fontSize: 12 }}>{p.how} · {p.schedule}{p.lag && p.lag !== '—' ? ` · ${p.lag} behind` : ''}</span>
+      {p.keys?.length > 0 && <span style={{ fontSize: 12 }}><span className="muted">Keys: {p.keys.length}</span>{(() => { const c = p.keys.filter((k) => k.state === 'critical').length, w = p.keys.filter((k) => k.state === 'warning').length; return c ? <span className="pill bad" style={{ fontSize: 11, marginLeft: 6 }}>{c} critical</span> : w ? <span className="pill warn" style={{ fontSize: 11, marginLeft: 6 }}>{w} need attention</span> : null; })()}</span>}
     </button>; })}</div>;
 }

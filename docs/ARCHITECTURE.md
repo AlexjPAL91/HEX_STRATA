@@ -37,6 +37,8 @@ Code in `server/src/monitor/`, mounted by `routes.js`. Migrations `modules/gener
 - **Dex** (`server/src/dex/`): tools that call Hex's own API as the person asking (`app.inject` with their cookie); built-in answers, or Claude when `ANTHROPIC_API_KEY` is set.
 - **Samples** (`sample*.js`): eight databases with history, a live simulator and a GTP story, loaded and removed as a set.
 
+- **Keyring** (`server/src/monitor/keyring.js`, `web/src/pages/hex/Keyring.jsx`): `mon_keys` and `mon_key_events` (migration 014). Public keys are read with `ssh2`-compatible parsing (SSH), `openpgp` (PGP) and Node's `X509Certificate`; private keys are refused before parsing. A key's next due date is mirrored into `mon_expiries` with source `keyring`. Server host keys are fetched with `ssh2` (Hex: the hourly *Server key checks* job; agents: `/api/agent/hostkeys`). The generator runs in the browser with WebCrypto (SSH) and a lazily loaded `openpgp` chunk (PGP); nothing private reaches the server.
+
 ## Database
 Platform migrations in `server/migrations/` (001 to 008), then each module's own (`core`, `hex`). They run on start-up and only ever add.
 

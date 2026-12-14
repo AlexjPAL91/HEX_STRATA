@@ -634,29 +634,72 @@ function IncidentDetail({ id }) {
 
 /* ---------- Alert rules ---------- */
 const OPS = { '>': 'above', '>=': 'at or above', '<': 'below', '<=': 'at or below' };
+const RULE_SORTS = { severity: 'Severity', name: 'Name', metric: 'Metric', status: 'Status', applies: 'Applies to', wait: 'How long it waits' };
+const SEV_RANK = { critical: 0, warning: 1, info: 2 };
+const RULE_FILTERS = { q: '', sev: 'all', status: 'all', kind: 'all', group: 'all', scope: 'all', team: 'all', sort: 'severity', dir: 'asc' };
 export function MonitorRules({ page }) {
   const meta = useMeta();
   const [rules, reload, err] = useLoad(() => api.get('/api/monitor/rules'));
   const [targets] = useLoad(() => api.get('/api/monitor/targets'));
+  const [spaces] = useLoad(() => api.get('/api/spaces'), []);
   const [edit, setEdit] = useState(null), [msg, setMsg] = useState(null);
+  // filters and sort are remembered in the address, so a filtered list can be bookmarked or shared
+  const [f, setFState] = useState(() => { const u = new URLSearchParams(window.location.search); return Object.fromEntries(Object.entries(RULE_FILTERS).map(([k, v]) => [k, u.get(k) ?? v])); });
+  const setF = (p) => setFState((x) => { const n = { ...x, ...p }; const u = new URLSearchParams(window.location.search);
+    for (const [k, v] of Object.entries(n)) { if (v === RULE_FILTERS[k]) u.delete(k); else u.set(k, v); } window.history.replaceState(null, '', `${window.location.pathname}${u.toString() ? `?${u}` : ''}`); return n; });
   if (err) return ERR(err);
   if (!rules || !meta) return <Loading />;
   const dba = meta.role === 'dba';
   const save = async (r) => { setMsg(null); try { if (r.id) await api.put(`/api/monitor/rules/${r.id}`, r); else await api.post('/api/monitor/rules', r); setEdit(null); reload(); } catch (e) { setMsg(e.message); } };
   const del = async (r) => { if (!window.confirm(`Remove the rule “${r.name}”? Its incidents stay in the history.`)) return; await api.del(`/api/monitor/rules/${r.id}`); reload(); };
+  const teams = spaces?.teams || [];
+  const groupOf = (r) => (r.kind === 'logs' ? 'Logs' : meta.metrics[r.metric]?.group || 'Other');
+  const appliesTxt = (r) => r.target || (r.engine ? `Every ${meta.engines.find((e) => e.id === r.engine)?.name} database` : 'Every database');
+  const statusOf = (r) => (!r.enabled ? 'off' : r.live ? 'firing' : 'quiet');
+  const groups = [...new Set(rules.map(groupOf))].sort();
+  const engines = [...new Set(rules.filter((r) => r.engine && !r.targetId).map((r) => r.engine))];
+  const q = f.q.trim().toLowerCase();
+  const shown = rules.filter((r) => (f.sev === 'all' || r.severity === f.sev) && (f.status === 'all' || statusOf(r) === f.status) && (f.kind === 'all' || (r.kind || 'threshold') === f.kind)
+    && (f.group === 'all' || groupOf(r) === f.group)
+    && (f.scope === 'all' || (f.scope === 'every' ? !r.targetId && !r.engine : f.scope === 'one' ? !!r.targetId : f.scope.startsWith('e:') ? r.engine === f.scope.slice(2) && !r.targetId : String(r.targetId) === f.scope))
+    && (f.team === 'all' || (f.team === 'none' ? !r.teamId : r.teamId === f.team))
+    && (!q || [r.name, r.note, r.metricName, r.thresholdText, appliesTxt(r), r.options?.q].join(' ').toLowerCase().includes(q)));
+  const ST = { firing: 0, quiet: 1, off: 2 };
+  const key = { severity: (r) => SEV_RANK[r.severity] ?? 9, name: (r) => r.name.toLowerCase(), metric: (r) => `${groupOf(r)} ${r.metricName || ''}`.toLowerCase(), status: (r) => ST[statusOf(r)], applies: (r) => appliesTxt(r).toLowerCase(), wait: (r) => Number(r.forSec) || 0 }[f.sort] || ((r) => r.name);
+  shown.sort((a, b) => { const x = key(a), y = key(b); const c = x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name); return f.dir === 'desc' ? -c : c; });
+  const filtered = Object.entries(RULE_FILTERS).some(([k, v]) => !['sort', 'dir'].includes(k) && f[k] !== v);
+  const Th = ({ k, children }) => <th aria-sort={f.sort === k ? (f.dir === 'asc' ? 'ascending' : 'descending') : 'none'}><button className={`rl-sort ${f.sort === k ? 'on' : ''}`} onClick={() => setF(f.sort === k ? { dir: f.dir === 'asc' ? 'desc' : 'asc' } : { sort: k, dir: 'asc' })}>{children}<span aria-hidden="true">{f.sort === k ? (f.dir === 'asc' ? '▲' : '▼') : '↕'}</span></button></th>;
+  const count = (fn) => rules.filter(fn).length;
   return (
     <>
       <Hero eyebrow="Hex · Monitoring" title={page.title} sub={page.sub}>{dba && <button className="btn primary" onClick={() => setEdit({ name: '', metric: 'connections_pct', op: '>', threshold: 80, forSec: 300, severity: 'warning', targetId: null, engine: null, enabled: true, note: '' })}><Icon name="plus" size={16} />Add a rule</button>}</Hero>
       {msg && <Notice kind="error">{msg}</Notice>}
       {edit && <RuleForm r={edit} meta={meta} targets={targets || []} onSave={save} onCancel={() => setEdit(null)} />}
-      <Card title="Rules" sub={`${rules.filter((r) => r.enabled).length} on · ${rules.filter((r) => !r.enabled).length} off`}>
-        <div className="table-wrap"><table className="data"><thead><tr><th>Severity</th><th>Rule</th><th>When</th><th>Applies to</th><th>Now</th>{dba && <th />}</tr></thead>
-          <tbody>{rules.map((r) => <tr key={r.id} style={{ opacity: r.enabled ? 1 : 0.55 }}>
-            <td><Pill m={SEV} k={r.severity} /></td><td><strong>{r.name}</strong>{r.note && <div className="muted" style={{ fontSize: 12, maxWidth: 360 }}>{r.note}</div>}</td>
+      <Card title="Rules" sub={`${rules.filter((r) => r.enabled).length} on · ${rules.filter((r) => !r.enabled).length} off${rules.some((r) => r.live) ? ` · ${count((r) => r.enabled && r.live)} firing` : ''}`}>
+        <div className="rl-bar">
+          <div className="rl-search"><Icon name="search" size={15} /><input value={f.q} onChange={(e) => setF({ q: e.target.value })} placeholder="Search rules, notes, metrics, log searches" aria-label="Search rules" />{f.q && <button className="rl-x" onClick={() => setF({ q: '' })} aria-label="Clear the search">×</button>}</div>
+          <div className="rl-chips" role="group" aria-label="Severity">{[['all', 'All'], ['critical', 'Critical'], ['warning', 'Warning'], ['info', 'Info']].map(([k, n]) => <button key={k} className={`kr-chip ${f.sev === k ? 'on' : ''}`} onClick={() => setF({ sev: k })}>{n} <span>{k === 'all' ? rules.length : count((r) => r.severity === k)}</span></button>)}</div>
+          <div className="rl-chips" role="group" aria-label="Status">{[['all', 'Any status'], ['firing', 'Firing'], ['quiet', 'Quiet'], ['off', 'Off']].map(([k, n]) => <button key={k} className={`kr-chip ${f.status === k ? 'on' : ''}`} onClick={() => setF({ status: k })}>{n}{k !== 'all' && <span>{count((r) => statusOf(r) === k)}</span>}</button>)}</div>
+        </div>
+        <div className="rl-bar rl-selects">
+          <label>Metric area<select value={f.group} onChange={(e) => setF({ group: e.target.value })}><option value="all">All areas</option>{groups.map((g) => <option key={g} value={g}>{g} ({count((r) => groupOf(r) === g)})</option>)}</select></label>
+          <label>Compares with<select value={f.kind} onChange={(e) => setF({ kind: e.target.value })}><option value="all">Anything</option><option value="threshold">A fixed value</option><option value="baseline">What’s normal (learned)</option><option value="logs">Log searches</option></select></label>
+          <label>Applies to<select value={f.scope} onChange={(e) => setF({ scope: e.target.value })}><option value="all">Any</option><option value="every">Every database</option>{engines.map((e) => <option key={e} value={`e:${e}`}>Every {meta.engines.find((x) => x.id === e)?.name} database</option>)}<option value="one">One database</option>
+            {(targets || []).filter((t) => rules.some((r) => r.targetId === t.id)).map((t) => <option key={t.id} value={String(t.id)}>Only {t.name}</option>)}</select></label>
+          {teams.length > 0 && <label>Team<select value={f.team} onChange={(e) => setF({ team: e.target.value })}><option value="all">Any</option><option value="none">Everyone’s</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
+          <label>Sort by<select value={f.sort} onChange={(e) => setF({ sort: e.target.value })}>{Object.entries(RULE_SORTS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+          <button className="btn small" onClick={() => setF({ dir: f.dir === 'asc' ? 'desc' : 'asc' })} aria-label="Reverse the order">{f.dir === 'asc' ? '▲ Ascending' : '▼ Descending'}</button>
+          <span className="rl-count muted">Showing {shown.length} of {rules.length}</span>
+          {filtered && <button className="btn small" onClick={() => setF({ ...RULE_FILTERS, sort: f.sort, dir: f.dir })}>Clear filters</button>}
+        </div>
+        <div className="table-wrap"><table className="data"><thead><tr><Th k="severity">Severity</Th><Th k="name">Rule</Th><Th k="metric">When</Th><Th k="applies">Applies to</Th><Th k="status">Now</Th>{dba && <th />}</tr></thead>
+          <tbody>{shown.map((r) => <tr key={r.id} style={{ opacity: r.enabled ? 1 : 0.55 }}>
+            <td><Pill m={SEV} k={r.severity} /></td><td><strong>{r.name}</strong>{r.note && <div className="muted" style={{ fontSize: 12, maxWidth: 360 }}>{r.note}</div>}<div className="rl-area">{groupOf(r)}</div></td>
             <td>{r.kind === 'logs' ? <>More than <strong>{r.thresholdText}</strong> log lines matching <code>{r.options?.q}</code> in {Math.round((r.options?.windowSec || 300) / 60)} min</> : r.kind === 'baseline' ? <>{r.metricName} <strong>{r.op.startsWith('>') ? 'above' : 'below'} normal</strong> <span className="pill info" title="Compared with what Hex has learned is normal for each database at that hour of the week">learned</span>{r.op.startsWith('>') && r.threshold > 0 ? ` and over ${r.thresholdText}` : ''}</> : <>{r.metricName} {OPS[r.op]} <strong>{r.thresholdText}</strong></>}{r.forSec ? ` for ${fmtUnit('s', r.forSec)}` : ', straight away'}</td>
-            <td>{r.target || (r.engine ? `Every ${meta.engines.find((e) => e.id === r.engine)?.name} database` : 'Every database')}</td>
+            <td>{appliesTxt(r)}</td>
             <td>{!r.enabled ? <span className="pill neutral">Off</span> : r.live ? <Link to="/hex/incidents" className="pill bad">Firing on {r.live}</Link> : <span className="pill good">Quiet</span>}</td>
-            {dba && <td style={{ whiteSpace: 'nowrap' }}><button className="btn small" onClick={() => setEdit(r)}>Change</button> <button className="btn small" onClick={() => save({ ...r, enabled: !r.enabled })}>{r.enabled ? 'Turn off' : 'Turn on'}</button> <button className="btn small danger" onClick={() => del(r)}>Remove</button></td>}</tr>)}</tbody></table></div>
+            {dba && <td style={{ whiteSpace: 'nowrap' }}><button className="btn small" onClick={() => setEdit(r)}>Change</button> <button className="btn small" onClick={() => save({ ...r, enabled: !r.enabled })}>{r.enabled ? 'Turn off' : 'Turn on'}</button> <button className="btn small danger" onClick={() => del(r)}>Remove</button></td>}</tr>)}
+            {!shown.length && <tr><td colSpan={dba ? 6 : 5} className="muted" style={{ padding: 18 }}>No rules match. <button className="link" onClick={() => setF({ ...RULE_FILTERS, sort: f.sort, dir: f.dir })}>Clear the filters</button></td></tr>}</tbody></table></div>
       </Card>
     </>
   );

@@ -34,7 +34,7 @@ export function zoneOf(where) {
 export const isAxis = (name) => /^(hex|strata)\b/i.test(String(name || '').trim());
 
 /** "MES Monterrey → PAL_DW" → { from, to, both }; null if the name has no arrow. */
-function ends(name) {
+export function ends(name) {
   const m = String(name || '').match(/^(.*?)\s*(→|↔|->|<->)\s*(.*)$/);
   return m ? { from: m[1].trim(), to: m[3].trim(), both: m[2] === '↔' || m[2] === '<->' } : null;
 }
@@ -84,6 +84,9 @@ export async function estate() {
     const side = (x) => { const db = matchDb(x, names); if (!db && !externals.has(x)) externals.set(x, { name: x }); return db ? { db } : { ext: x }; };
     return { id: p.id, name: p.pipeline, from: side(e.from), to: side(e.to), both: e.both, how: p.how, schedule: p.schedule, lastRun: p.last_run, lag: p.lag, status: p.status, tone: toneOf(p.status), link: `/hex/dbPipes/${p.id}` };
   }).filter(Boolean);
+  // the keys that protect each pipeline (SFTP, PGP, certificates), from the Keyring
+  const keys = await (await import('../../monitor/keyring.js')).keysByPipe().catch(() => ({}));
+  for (const p of pipelines) p.keys = keys[p.id] || [];
   let live = null;
   const databases = [];
   const mon = await estateStatus().catch(() => ({}));
