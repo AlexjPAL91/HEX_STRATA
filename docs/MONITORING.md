@@ -304,6 +304,14 @@ A register of the SSH, PGP and certificate keys and API secrets the pipelines de
 - **Rotate and retire:** rotating takes the new public key, carries the details across and retires the old key. Everything is kept in the key's history.
 - **Generate a key** (in the browser only): SSH Ed25519 or RSA 4096 (an OpenSSH key file; add a passphrase with `ssh-keygen -p` once it's in place), PGP RSA 4096 or Ed25519/Curve25519 with a passphrase, an expiry and a revocation certificate, or a random API secret. The private half is made with the browser's own cryptography, downloaded, and forgotten when the panel closes; it is never sent to Hex. One click adds the public half (or the secret's fingerprint) to the Keyring.
 
+## Features on and off (Admin › Features on and off)
+Admins can switch off a whole top tab (Estate, Monitoring, Governance, Hex database, Admin, Your settings), a section inside one (such as Admin's Reporting), or a single page.
+- **For whom:** everyone, a role (viewers, analysts, DBAs, admins) or one person. The most specific setting wins: the person's own, then the admin setting (for admins), then their Hex role, then everyone. With no setting, everything is on. For a role or a person each switch has three positions: *Same as above* (showing what that is), *On* and *Off*. Choosing a person shows which pages they end up without, and which level decided it.
+- **Off means:** gone from the tabs, menus and the command palette; the page shows "switched off" if opened by its address; its own API answers 403; Dex leaves out the lookups that read it. A tab switched off hides every page in it, whatever the pages are set to.
+- **What it doesn't do:** monitoring, alerts, escalation and notifications carry on. Shared lookups (databases, incidents, teams) stay open because many pages need them.
+- **No lock-out:** the Admin tab, its first section and this page always stay on for admins.
+- Every change is in the Activity log. Code: `server/src/core/features.js`, migration `015_features.sql`, `web/src/pages/admin/Features.jsx`.
+
 ## Who can do what
 | | Viewer | Analyst | DBA / admin |
 |---|---|---|---|

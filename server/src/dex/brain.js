@@ -42,6 +42,12 @@ export async function builtin(get, message, context = {}) {
   if (picks.includes('recent_logs') && !db) picks = picks.filter((p) => p !== 'recent_logs').concat(picks.length === 1 ? ['agents_status'] : []);
   if (picks.includes('items_to_check') && !db) picks = picks.filter((p) => p !== 'items_to_check').concat(picks.length === 1 ? ['open_problems'] : []);
   if (picks.includes('tuning_advice') && !db) return { text: 'Which database should I look at? For example “tune billing-pg” or “unused indexes on orders-prod”.', links: [{ label: 'Tuning', to: '/hex/tuning' }], tools: [] };
+  // lookups whose page an admin has switched off for this person are left out
+  if (context.off?.size) {
+    const before = picks.length;
+    picks = picks.filter((p) => !context.off.has(p));
+    if (before && !picks.length) return { text: 'That part of Hex is switched off for you, so I can’t look it up. An admin can switch it back on under Admin › Features on and off.', links: [], tools: [] };
+  }
   picks = [...new Set(picks)].slice(0, 3);
   const parts = [], links = [], used = [];
   for (const name of picks) {
@@ -74,7 +80,7 @@ export async function claude(get, history, message, context, user, fetchFn = glo
   while (messages.length && messages[0].role !== 'user') messages.shift();
   const merged = [];
   for (const m of messages) { const last = merged[merged.length - 1]; if (last && last.role === m.role) last.content += `\n\n${m.content}`; else merged.push({ ...m }); }
-  const tools = TOOLS.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
+  const tools = TOOLS.filter((t) => !context?.off?.has(t.name)).map(({ name, description, input_schema }) => ({ name, description, input_schema }));
   const used = [], links = [];
   for (let round = 0; round < 6; round++) {
     const res = await fetchFn(cfg.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01' },
@@ -90,7 +96,7 @@ export async function claude(get, history, message, context, user, fetchFn = glo
     const results = [];
     for (const c of calls) {
       used.push(c.name);
-      const tool = TOOL[c.name];
+      const tool = context?.off?.has(c.name) ? null : TOOL[c.name];
       const r = tool ? await tool.run(get, c.input || {}).catch((e) => ({ error: e.message })) : { error: `No tool called ${c.name}.` };
       for (const l of r.links || []) if (!links.some((x) => x.to === l.to)) links.push(l);
       results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(r.error ? { error: r.error } : { result: r.data ?? r.text, links: r.links }).slice(0, 12000), ...(r.error ? { is_error: true } : {}) });

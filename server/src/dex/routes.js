@@ -38,7 +38,7 @@ export default async function dexRoutes(app) {
     const history = await many('SELECT role, text FROM dex_messages WHERE conversation_id = $1 ORDER BY id', [conv.id]);
     await q("INSERT INTO dex_messages (conversation_id, role, text, data) VALUES ($1, 'user', $2, $3)", [conv.id, b.message, JSON.stringify({ context: b.context })]);
     const get = apiFor(app, req);
-    const context = { ...b.context };
+    const context = { ...b.context, off: await (await import('../core/features.js')).toolsOffFor(req.user) };
     if (context.targetId) { const f = await findDatabase(get, null); context.targetName = f.list?.find((t) => t.id === context.targetId)?.name; }
     let ans, mode = dexMode(), note = null;
     if (mode === 'claude') {

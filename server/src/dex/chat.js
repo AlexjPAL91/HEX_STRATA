@@ -42,9 +42,10 @@ async function answer(app, platform, externalId, text) {
   if (!role) return 'You don’t have access to Hex.';
   if (!text) return 'Ask me about your databases, for example “what’s wrong right now?”.';
   const { asUser } = await import('../monitor/automate.js');
+  const off = await (await import('../core/features.js')).toolsOffFor(link);
   const ans = await asUser(app, link.id, async (get) => {
-    if (dexMode() === 'claude') { try { return await claude(get, [], text, { page: platform === 'slack' ? 'Slack' : 'Microsoft Teams' }, { ...link, hexRole: role }); } catch { /* fall through */ } }
-    return builtin(get, text, {});
+    if (dexMode() === 'claude') { try { return await claude(get, [], text, { page: platform === 'slack' ? 'Slack' : 'Microsoft Teams', off }, { ...link, hexRole: role }); } catch { /* fall through */ } }
+    return builtin(get, text, { off });
   });
   const base = (await import('../config.js')).config.publicUrl;
   return { text: ans.text, links: (ans.links || []).map((l) => ({ label: l.label, url: base + l.to })) };

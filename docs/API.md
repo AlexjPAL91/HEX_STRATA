@@ -186,6 +186,12 @@ Dex reads Hex as the person asking, so it sees what their role allows. Conversat
 - `GET /api/push/key`, `POST /api/push/subscribe`, `DELETE /api/push/devices/:id`, `PUT /api/push/settings` `{ min }`, `POST /api/push/test`. `POST /api/push/ack` `{ token }` (from the notification; no session).
 - `GET /api/spaces`, `PUT /api/me/space` `{ space }`, `PUT /api/spaces/:id` `{ restricted, colour, about }` (admins).
 
+## Features on and off (admins)
+- `GET /api/admin/features`: the tree of tabs (`tab:<id>`), sections (`group:<area>:<label>`) and pages (`page:<area>:<id>`), the settings (`rules.all`, `rules.role[role]`, `rules.user[id]`), the roles and the people.
+- `GET /api/admin/features/for/:userId`: every key for one person: `on`, `from` (`user`, `role:<role>`, `all`, `default`, `locked`) and `shown`.
+- `PUT /api/admin/features` `{ scope: all|role|user, id, changes: [{ key, on: true|false|null }] }`: `null` clears the setting so the level above applies.
+- `/api/me` leaves switched-off sections and pages out of `areas[].nav` and marks their `pages[id].off`. A switched-off page's own API answers 403.
+
 ## The Keyring
 - `GET /api/keyring`: every key with its checks, state (`critical`, `warning`, `info`, `ok`, `retired`), next due date and last server-key check; with the pipelines, teams, databases and places to watch server keys from.
 - `GET /api/keyring/map`: the pipelines as links (`from`, `to`, `how`, `status`, `keys`) and the keys not on a pipeline.

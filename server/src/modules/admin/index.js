@@ -3,7 +3,7 @@ export default {
   id: 'admin', name: 'Admin', code: 'ADM', kind: 'area', order: 5, landing: 'control',
   description: 'Users, access, appearance, activity, reporting and import.',
   nav: [
-    ['ADMIN', [['control', 'Control'], ['users', 'Users'], ['groups', 'User groups'], ['microsoft', 'Microsoft sign-in'], ['activity', 'Activity']]],
+    ['ADMIN', [['control', 'Control'], ['users', 'Users'], ['groups', 'User groups'], ['microsoft', 'Microsoft sign-in'], ['features', 'Features on and off'], ['activity', 'Activity']]],
     ['HEX', [['look', 'Appearance'], ['provision', 'Access to Hex']]],
     ['REPORTING', [['rpt', 'Reports'], ['rptBuild', 'Report builder'], ['rptSched', 'Scheduler'], ['rptRuns', 'Report runs']]],
     ['AUTOMATE', [['wf', 'Workflows'], ['auto', 'Automations']]],
@@ -15,6 +15,7 @@ export default {
     users: { title: ['Users and', 'roles'], sub: 'Invite people, reset passwords, suspend accounts.', component: 'Users' },
     groups: { title: ['User', 'groups'], sub: 'Groups receive scheduled reports together.', component: 'Groups' },
     microsoft: { title: ['Microsoft', 'sign-in'], sub: 'Sign in with Entra ID, and groups that follow Entra groups.', component: 'Microsoft' },
+    features: { title: ['Features', 'on and off'], sub: 'Switch whole tabs, sections and single pages on or off, for everyone, for a role, or for one person. The most specific setting wins. Switching something off hides it and closes its page; monitoring and alerts carry on.', component: 'Features' },
     activity: { title: ['Activity', 'log'], sub: 'Every change anyone made, newest first.', component: 'Activity' },
     modules: { title: ['Add-on', 'modules'], sub: 'Turn modules on or off for the whole organization.', component: 'Modules' },
     provision: { title: ['User', 'provisioning'], sub: 'Each person’s role in Hex: viewer, analyst or DBA.', component: 'Provisioning' },

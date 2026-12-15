@@ -63,6 +63,9 @@ export async function buildApp({ logger = { level: config.logLevel } } = {}) {
   await app.register(async (api) => {
     api.addHook('preHandler', requireUser);
     api.addHook('preHandler', csrfGuard);
+    const features = await import('./core/features.js');
+    api.addHook('preHandler', features.featureGate);
+    await api.register(features.default);
     await api.register(platformRoutes);
     await api.register(ssoAdminRoutes);
     await api.register(reportingRoutes);

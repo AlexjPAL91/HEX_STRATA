@@ -1,3 +1,4 @@
+import { FeatureOff } from './pages/admin/Features.jsx';
 import { useEffect, useMemo, useState, createContext, useContext } from 'react';
 import { Routes, Route, Navigate, NavLink, Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, DEMO } from './api.js';
@@ -171,6 +172,7 @@ function PageView({ record = false }) {
   const a = me.areas.find((x) => x.id === area);
   const p = a?.pages[page];
   if (!a || !p) return <NoAccess />;
+  if (p.off) return <FeatureOff name={p.title.join(' ')} admin={me.areas.some((x) => x.id === 'admin')} />;
   const Comp = record && p.dataset ? RecordPage : p.component ? PAGES[p.component] : DatasetPage;
   return (
     <>

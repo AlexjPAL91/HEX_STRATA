@@ -10,13 +10,16 @@ import { sendMail } from './mail.js';
 import { saveFile, readFile } from './storage.js';
 import { runDataset } from './datasets.js';
 import { emit } from './events.js';
+import { offFor, trimNav } from './features.js';
 
 /** The selector and menus for this person: only areas and modules they can open. */
-export function navFor(access) {
-  return MODULES.filter((m) => access[m.id] && !m.hidden).map((m) => ({
-    id: m.id, name: m.name, code: m.code, kind: m.kind, landing: m.landing, role: access[m.id],
-    nav: m.nav, pages: Object.fromEntries(Object.entries(m.pages || {}).map(([id, p]) => [id, { ...p, area: m.id }])),
-  }));
+export function navFor(access, off = new Set()) {
+  return MODULES.filter((m) => access[m.id] && !m.hidden).map((m) => {
+    const pages = Object.fromEntries(Object.entries(m.pages || {}).map(([id, p]) => [id, { ...p, area: m.id }]));
+    const t = (m.id === 'hex' || m.id === 'admin') ? trimNav(m.id, m.nav, pages, off) : { nav: m.nav, pages };
+    const landing = t.nav.length && !t.nav.some(([, items]) => items.some(([id]) => id === m.landing)) ? t.nav[0][1][0][0] : m.landing;
+    return { id: m.id, name: m.name, code: m.code, kind: m.kind, landing, role: access[m.id], nav: t.nav, pages: t.pages };
+  });
 }
 
 export default async function platformRoutes(app) {
@@ -24,7 +27,8 @@ export default async function platformRoutes(app) {
     const access = await accessFor(req.user);
     const p = await one('SELECT prefs, landing FROM preferences WHERE user_id = $1', [req.user.id]);
     const unread = (await one('SELECT count(*)::int AS n FROM notifications WHERE user_id = $1 AND read_at IS NULL', [req.user.id])).n;
-    return { user: req.user, access, areas: navFor(access), prefs: p?.prefs || {}, landing: p?.landing || {}, unread };
+    const off = await offFor(req.user, access);
+    return { user: req.user, access, areas: navFor(access, off), prefs: p?.prefs || {}, landing: p?.landing || {}, unread };
   });
 
   app.put('/api/me/preferences', async (req) => {
